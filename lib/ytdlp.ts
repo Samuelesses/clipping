@@ -36,12 +36,12 @@ export async function getInfo(url: string): Promise<Info> {
   };
 }
 
-async function download(url: string, args: string[], out: string, onProgress?: (fraction: number) => void) {
+async function download(url: string, args: string[], out: string, onProgress?: (fraction: number) => void, timeoutMs?: number) {
   const ffmpeg = await resolveExecutablePath("ffmpeg");
   await run(
     "yt-dlp",
     ["--no-playlist", "--newline", "--force-overwrites", ...(ffmpeg ? ["--ffmpeg-location", ffmpeg] : []), ...cookieArgs(), ...args, "-o", out, "--", url],
-    { onStdout: (chunk) => {
+    { timeoutMs, onStdout: (chunk) => {
       const all = [...chunk.matchAll(/\[download\]\s+(\d+(?:\.\d+)?)%/g)];
       if (all.length) onProgress?.(Number(all[all.length - 1][1]) / 100);
     } },
@@ -68,7 +68,7 @@ export async function downloadSection(url: string, start: number, end: number, o
     url,
     ["-f", "bv*[height<=1080][vcodec^=avc]+ba/b[height<=1080][vcodec^=avc]/bv*[height<=1080]+ba/b[height<=1080]/b", "--merge-output-format", "mp4",
       "--download-sections", `*${start.toFixed(2)}-${end.toFixed(2)}`, "--force-keyframes-at-cuts"],
-    tmp,
+    tmp, undefined, 8 * 60_000,
   );
   await fs.rename(tmp, out);
 }

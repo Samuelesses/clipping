@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { checkKey } from "@/lib/ai";
 import { reply } from "@/lib/http";
 import { clearOpenAIKey, saveOpenAIKey } from "@/lib/openaiKey";
 import { getSettings, saveSettings, updatePosting, updateSecrets } from "@/lib/store";
@@ -22,8 +23,10 @@ export const POST = (req: Request) => reply(async () => {
     if (p.data.perDay) await updatePosting((x) => { x.ceiling = 100; });
   }
   if (b.openai !== undefined) {
-    if (!/^sk-\S{20,}$/.test(b.openai.trim())) throw new Error("That doesn't look like an OpenAI key. It starts with sk-.");
-    await saveOpenAIKey(b.openai.trim());
+    const key = b.openai.trim().replace(/^["']|["']$/g, "");
+    if (!/^sk-\S{20,}$/.test(key)) throw new Error("That doesn't look like a full OpenAI key. It starts with sk-.");
+    await checkKey(key);
+    await saveOpenAIKey(key);
   }
   if (b.twitch) {
     const clientId = b.twitch.clientId.trim(), clientSecret = b.twitch.clientSecret.trim();

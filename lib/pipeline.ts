@@ -1,10 +1,12 @@
 import fs from "fs/promises";
 import path from "path";
+import { checkKey } from "./ai";
 import { fetchCaptions } from "./captions";
 import { fromReactions, fromViewerClips, regionsFor, scout, type Candidate } from "./detect";
 import { editClip } from "./editor";
 import { probe } from "./media";
 import { renderClip } from "./render";
+import { FatalError } from "./retry";
 import { buildSignals, downsample, levels, type Signals } from "./signals";
 import { clipFile, get, getSettings, list, newId, posterFile, projectDir, put, readJson, remove, update, writeJson } from "./store";
 import { ensureModel, localWhisper, transcribe } from "./transcribe";
@@ -73,6 +75,7 @@ async function work(id: string) {
     await fs.mkdir(dir, { recursive: true });
     await stage("Checking the stream");
     await checkTools();
+    await checkKey();
     const { url } = project.source;
     const info = await saved<Info>("info", () => getInfo(url));
     await update("projects", id, (p) => {
@@ -139,17 +142,21 @@ async function work(id: string) {
     let failures = 0;
     for (let i = 0; i < tries && made < project.target; i++) {
       if (!(await get("projects", id))) return; // deleted while running
-      tick(made / project.target);
       if (seen.has(i)) continue;
       const c = candidates[i];
       const label = timestamp(c.start);
+      // Says which moment and which step, so a slow one never looks stuck.
+      const step = (doing: string) => update("projects", id, (x) => { x.stage = `Moment ${i + 1} of up to ${tries}, ${made} made: ${doing}`; x.progress = i / tries; });
       try {
         const from = Math.max(0, c.start - PAD), to = Math.min(info.duration, c.end + PAD);
         const section = path.join(dir, `section-${i}.mp4`);
+        await step("downloading");
         await downloadSection(url, from, to, section);
         const p = await probe(section);
         // Just this section, about a minute, for the captions and the edit.
+        await step("listening");
         const words = p.audio ? await transcribe(section, { start: 0, end: p.duration }, dir) : [];
+        await step("planning the edit");
         const edit = await editClip({
           section, duration: p.duration, words, what: c.what, from: Math.min(c.start - from, p.duration - 1), to: Math.min(c.end - from, p.duration),
           title: info.title, channel, lessons: notes, scratch: dir, credit: settings.showCredit ? channel : "",
@@ -164,6 +171,7 @@ async function work(id: string) {
             scores: edit.scores, score: edit.score, duration: 0, plan: edit.plan, sectionFile: section, version: 1, createdAt: Date.now(),
           };
           await put("clips", clip);
+          await step("rendering");
           await render(clip.id);
           const after = await get("clips", clip.id);
           if (after?.status === "ready") made++;
@@ -173,6 +181,7 @@ async function work(id: string) {
         await writeJson(path.join(dir, "seen.json"), [...seen]);
         failures = 0;
       } catch (err) {
+        if (err instanceof FatalError) throw err;
         await say(`Problem at ${label}: ${(err as Error).message}`);
         if (++failures >= 3) throw err;
       }

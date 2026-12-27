@@ -13,6 +13,7 @@ function Opener({ send, action, name }: { send: Send; action: string; name: stri
 export function Settings({ state, send }: { state: State; send: Send }) {
   const c = state.connected, s = state.settings;
   const [checking, setChecking] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [key, setKey] = useState("");
   const [tw, setTw] = useState({ clientId: "", clientSecret: "" });
   const save = (prefs: Partial<Prefs>) => send("/api/settings", { prefs });
@@ -29,11 +30,10 @@ export function Settings({ state, send }: { state: State; send: Send }) {
 
       <section className="panel">
         <h2>OpenAI</h2>
-        {c.openai ? <p className="linked">Connected <button className="link" onClick={() => off("openai")}>Remove key</button></p> : (
-          <form className="inline" onSubmit={async (e) => { e.preventDefault(); if (await send("/api/settings", { openai: key })) setKey(""); }}>
-            <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-…" aria-label="OpenAI key" autoComplete="off" /><button className="primary">Save key</button>
-          </form>
-        )}
+        {c.openai && <p className="linked">Using the key ending {c.openaiHint} <button className="link" onClick={() => off("openai")}>Remove key</button></p>}
+        <form className="inline" onSubmit={async (e) => { e.preventDefault(); setTesting(true); if (await send("/api/settings", { openai: key })) setKey(""); setTesting(false); }}>
+          <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder={c.openai ? "Paste a different key" : "sk-…"} aria-label="OpenAI key" autoComplete="off" /><button className="primary" disabled={testing || !key.trim()}>{testing ? "Testing key" : "Test and save"}</button>
+        </form>
         <p className="muted">{c.whisper ? "Captions are made on this computer, for free. Only the clips are transcribed, never the whole stream." : <>Run <code>brew install whisper-cpp</code> to make captions for free. Without it, OpenAI transcribes each clip, and that option ends on 26 February 2027.</>}</p>
       </section>
 

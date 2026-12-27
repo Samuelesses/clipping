@@ -1,9 +1,10 @@
 import { createReadStream, existsSync } from "fs";
 import fs from "fs/promises";
 import path from "path";
+import { accountProblem } from "./ai";
 import { resolveExecutablePath, run } from "./exec";
 import { createOpenAIClient } from "./openaiKey";
-import { NonRetryableError, withRetry } from "./retry";
+import { FatalError, NonRetryableError, withRetry } from "./retry";
 import { DATA, withLock } from "./store";
 import type { Range, Word } from "./types";
 
@@ -71,7 +72,7 @@ export async function transcribe(file: string, range: Range, scratch: string): P
     if (cli) {
       const model = await ensureModel();
       await run("ffmpeg", [...cut, `${base}.wav`]);
-      await run(cli, ["-m", model, "-f", `${base}.wav`, "-l", process.env.WHISPER_LANGUAGE || "auto", "-ml", "1", "-sow", "-mc", "0", "-oj", "-of", base, "-np"]);
+      await run(cli, ["-m", model, "-f", `${base}.wav`, "-l", process.env.WHISPER_LANGUAGE || "auto", "-ml", "1", "-sow", "-mc", "0", "-oj", "-of", base, "-np"], { timeoutMs: 10 * 60_000 });
       const json = JSON.parse(await fs.readFile(`${base}.json`, "utf8")) as { transcription: { offsets: { from: number; to: number }; text: string }[] };
       words = json.transcription.map((t) => ({ start: t.offsets.from / 1000, end: t.offsets.to / 1000, text: t.text }));
     } else {
@@ -84,7 +85,8 @@ export async function transcribe(file: string, range: Range, scratch: string): P
           });
         } catch (err) {
           const status = (err as { status?: number }).status;
-          if (status === 401) throw new NonRetryableError("OpenAI rejected your API key. Check it in Settings.");
+          const problem = accountProblem(err);
+          if (problem) throw new FatalError(problem);
           if (status === 404 || status === 410) throw new NonRetryableError("OpenAI has retired whisper-1. Run `brew install whisper-cpp` to make captions on this computer instead.");
           throw err;
         }

@@ -35,6 +35,8 @@ export interface RunOptions {
    * (e.g. yt-dlp's own download percentage) instead of only seeing output at the end. */
   onStdout?: (chunk: string) => void;
   onStderr?: (chunk: string) => void;
+  /** Gives up after this long, so one stuck download can't hold everything up. */
+  timeoutMs?: number;
 }
 
 export async function run(command: string, args: string[], options: RunOptions = {}): Promise<string> {
@@ -42,6 +44,8 @@ export async function run(command: string, args: string[], options: RunOptions =
     const child = spawn(preferFullFFmpeg(command) ?? command, args);
     let stdout = "";
     let stderr = "";
+    let timedOut = false;
+    const timer = options.timeoutMs ? setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, options.timeoutMs) : undefined;
 
     child.stdout.on("data", (data: Buffer) => {
       const text = data.toString();
@@ -55,10 +59,13 @@ export async function run(command: string, args: string[], options: RunOptions =
     });
 
     child.on("error", (err) => {
+      clearTimeout(timer);
       reject(buildError(command, args, stderr || err.message));
     });
 
     child.on("close", (code) => {
+      clearTimeout(timer);
+      if (timedOut) return reject(new Error(`${command} got stuck and was stopped.`));
       if (code === 0) {
         resolve(stdout);
       } else {

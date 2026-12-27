@@ -1,6 +1,9 @@
 /** Thrown for errors retrying can't fix (e.g. an auth/config problem) - withRetry gives up immediately instead of wasting attempts. */
 export class NonRetryableError extends Error {}
 
+/** Nothing else in the job can work either, such as a rejected key, so stop straight away. */
+export class FatalError extends NonRetryableError {}
+
 /**
  * Retries a network-dependent step a few times with backoff before giving up.
  * Meant for the steps that actually need the internet (downloading, transcription,

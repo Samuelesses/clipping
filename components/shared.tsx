@@ -4,7 +4,7 @@ import type { Batch, Clip, Layout, Project, Settings } from "@/lib/types";
 export type ClipView = Omit<Clip, "plan" | "sectionFile"> & { plan: { start: number; end: number; layout: Layout; cuts: boolean; hasCam: boolean } };
 export interface State {
   projects: Project[]; clips: ClipView[]; batches: Batch[]; settings: Settings;
-  connected: { openai: boolean; whisper: boolean; twitch: boolean; youtubeClient: boolean; youtube: string | null };
+  connected: { openai: boolean; openaiHint: string | null; whisper: boolean; twitch: boolean; youtubeClient: boolean; youtube: string | null };
   posting: { allowance: number; today: number; next: number; paused: string };
 }
 export type Send = (path: string, body?: unknown, method?: string) => Promise<boolean>;
