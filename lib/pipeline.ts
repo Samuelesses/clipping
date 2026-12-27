@@ -1,15 +1,15 @@
 import fs from "fs/promises";
 import path from "path";
 import { fetchCaptions } from "./captions";
-import { fromViewerClips, regionsFor, scout, type Candidate } from "./detect";
+import { fromReactions, fromViewerClips, regionsFor, scout, type Candidate } from "./detect";
 import { editClip } from "./editor";
 import { probe } from "./media";
 import { renderClip } from "./render";
-import { buildSignals, downsample, hotWindows, levels, type Signals } from "./signals";
+import { buildSignals, downsample, levels, type Signals } from "./signals";
 import { clipFile, get, getSettings, list, newId, posterFile, projectDir, put, readJson, remove, update, writeJson } from "./store";
-import { ensureModel, localWhisper, transcribe, transcribeRegions } from "./transcribe";
+import { ensureModel, localWhisper, transcribe } from "./transcribe";
 import { lookUpVideo, viewerClips } from "./twitch";
-import type { Clip, Line, Marker, Project, Range } from "./types";
+import type { Clip, Line, Marker, Project } from "./types";
 import { checkTools, downloadAudio, downloadSection, getInfo, type Info } from "./ytdlp";
 
 const shared = globalThis as typeof globalThis & { __clippingBusy?: boolean; __clippingRenders?: Set<string> };
@@ -96,7 +96,7 @@ async function work(id: string) {
 
     const notes = await lessons();
     const popular = fromViewerClips(markers, info.duration);
-    // Enough popular clips means the crowd has already found the moments, so skip reading the whole stream.
+    // Enough popular clips means the crowd has already found the moments, so skip listening to the whole stream.
     const quick = !project.deep && popular.length >= Math.min(project.target, 6);
     const candidates = quick ? await fromCrowd() : await fromWholeStream();
     await say(`Found ${candidates.length} possible moments${quick ? " from viewer clips" : ""}.`);
@@ -114,30 +114,16 @@ async function work(id: string) {
       const signals = await saved<Signals>("signals", async () => buildSignals(await levels(audio), markers, info.heatmap, info.duration));
       await update("projects", id, (p) => { p.heat = downsample(signals.heat, 240); p.viewerClips = markers.length; });
 
-      const speech = await saved<{ regions: Range[]; lines: Line[] }>("speech", async () => {
-        if (await localWhisper()) {
-          await stage("Getting the speech model (first time only)");
-          await ensureModel(tick);
-          const regions = regionsFor(info.duration);
-          await stage("Transcribing the whole stream");
-          // Split without overlap so nothing is transcribed twice.
-          const parts: Range[] = [];
-          for (let s = 0; s < info.duration; s += 600) parts.push({ start: s, end: Math.min(info.duration, s + 600) });
-          return { regions, lines: await transcribeRegions(audio, parts, dir, tick) };
-        }
-        const captions = /youtu\.?be/.test(url) ? await fetchCaptions(url, dir) : null;
-        if (captions) return { regions: regionsFor(info.duration), lines: captions };
-        // Paid by the minute here, so only transcribe where something seems to be happening.
-        const regions = hotWindows(signals.heat, Math.max(20, project.target * 3));
-        if (!regions.length) throw new Error("Nothing stood out in the sound. Install whisper-cpp to search the full transcript instead.");
-        const minutes = Math.round(regions.reduce((n, r) => n + r.end - r.start, 0) / 60);
-        await say(`Transcribing the ${minutes} busiest minutes with OpenAI. Install whisper-cpp to do the whole stream for free.`);
-        await stage("Transcribing the busiest parts");
-        return { regions, lines: await transcribeRegions(audio, regions, dir, tick) };
-      });
-
+      // Only a transcript that already exists is used here. Never transcribe a whole stream.
+      await stage("Looking for an existing transcript");
+      const lines = await saved<Line[]>("transcript", async () => (await fetchCaptions(url, dir)) ?? []);
+      if (!lines.length) {
+        await say("This stream has no transcript, so going by its biggest reactions.");
+        return fromReactions(signals.heat, project.target * 2 + 3);
+      }
+      await say("Using the stream's existing transcript.");
       await stage("Finding the best moments");
-      return saved<Candidate[]>("candidates", () => scout(info.title, channel, speech.regions, speech.lines, signals, markers, notes, tick));
+      return saved<Candidate[]>("candidates", () => scout(info.title, channel, regionsFor(info.duration), lines, signals, markers, notes, tick));
     }
 
     const settings = await getSettings();
@@ -162,7 +148,7 @@ async function work(id: string) {
         const section = path.join(dir, `section-${i}.mp4`);
         await downloadSection(url, from, to, section);
         const p = await probe(section);
-        // Transcribed again from the section itself, so captions line up with this exact file.
+        // Just this section, about a minute, for the captions and the edit.
         const words = p.audio ? await transcribe(section, { start: 0, end: p.duration }, dir) : [];
         const edit = await editClip({
           section, duration: p.duration, words, what: c.what, from: Math.min(c.start - from, p.duration - 1), to: Math.min(c.end - from, p.duration),

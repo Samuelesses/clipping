@@ -89,22 +89,15 @@ export function buildSignals(db: number[], clips: Marker[], heatmap: { start: nu
   return { loud, crowd: c, heat: l.map((x, i) => (hasCrowd ? 0.35 * x + 0.65 * c[i] : x)) };
 }
 
-/** The strongest separate moments, each padded with room for its build-up and reaction. */
-export function hotWindows(heat: number[], count: number): Range[] {
+/** The strongest separate spikes, as seconds into the stream, best first. */
+export function peaks(heat: number[], count: number): number[] {
   const order = heat.map((v, i) => [v, i] as const).filter(([v]) => v > 0.12).sort((a, b) => b[0] - a[0]);
-  const peaks: number[] = [];
+  const out: number[] = [];
   for (const [, i] of order) {
-    if (peaks.length >= count) break;
-    if (peaks.every((p) => Math.abs(p - i) > 45)) peaks.push(i);
+    if (out.length >= count) break;
+    if (out.every((p) => Math.abs(p - i) > 45)) out.push(i);
   }
-  const windows = peaks.map((p) => ({ start: Math.max(0, p - 70), end: Math.min(heat.length, p + 40) })).sort((a, b) => a.start - b.start);
-  const merged: Range[] = [];
-  for (const w of windows) {
-    const last = merged[merged.length - 1];
-    if (last && w.start <= last.end && w.end - last.start < 600) last.end = Math.max(last.end, w.end);
-    else merged.push({ start: Math.max(w.start, last?.end ?? 0), end: w.end });
-  }
-  return merged;
+  return out;
 }
 
 export function peakIn(values: number[], r: Range): number {

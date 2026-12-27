@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ask } from "./ai";
 import { pool } from "./pool";
-import { peakIn, type Signals } from "./signals";
+import { peakIn, peaks, type Signals } from "./signals";
 import type { Line, Marker, Range } from "./types";
 
 export interface Candidate extends Range { what: string; score: number }
@@ -89,6 +89,14 @@ export function fromViewerClips(clips: Marker[], duration: number): Candidate[] 
     }))
     .filter((c) => c.end - c.start >= 10)
     .sort((a, b) => b.score - a.score);
+}
+
+/** For a stream with no transcript: the biggest reactions, for the editor to judge one by one. */
+export function fromReactions(heat: number[], count: number): Candidate[] {
+  return peaks(heat, count).map((p) => ({
+    start: Math.max(0, p - 40), end: Math.min(heat.length, p + 20), score: heat[p] * 100,
+    what: `Something happens around ${p} seconds into the stream that got a big reaction. Work out what from the words and frames.`,
+  }));
 }
 
 export async function scout(

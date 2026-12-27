@@ -20,7 +20,9 @@ Open http://localhost:3000 and connect your accounts in Settings, where each one
 **Finding moments.** There are two ways:
 
 - *Popular viewer clips* (default). Reads every clip viewers made of the stream, groups the ones showing the same moment, and ranks them by views and by how many people clipped it. The moment is then cut fresh from the VOD, so the build-up isn't lost.
-- *Search the whole stream.* Combines viewer clips, sudden jumps in volume and a full transcript. Slower, but finds things nobody clipped. It is also used when a stream has too few viewer clips.
+- *Search the whole stream.* Combines viewer clips, sudden jumps in volume and the stream's transcript, if one already exists. Finds things nobody clipped. It is also used when a stream has too few viewer clips.
+
+Whole streams are never transcribed. Only the minute or so around each possible clip is, to make its captions.
 
 **Editing.** A model reads every word and looks at ten frames, then decides whether the moment is worth posting and how to cut it. Anything under your minimum score is dropped. Clips get:
 

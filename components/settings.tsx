@@ -28,7 +28,7 @@ export function Settings({ state, send }: { state: State; send: Send }) {
             <input type="password" value={key} onChange={(e) => setKey(e.target.value)} placeholder="sk-…" aria-label="OpenAI key" autoComplete="off" /><button className="primary">Save key</button>
           </form>
         )}
-        <p className="muted">{c.whisper ? "Speech is transcribed on this computer, for free." : <>Run <code>brew install whisper-cpp</code> to transcribe whole streams for free. Without it, OpenAI transcribes only the busiest parts, and that option ends on 26 February 2027.</>}</p>
+        <p className="muted">{c.whisper ? "Captions are made on this computer, for free. Only the clips are transcribed, never the whole stream." : <>Run <code>brew install whisper-cpp</code> to make captions for free. Without it, OpenAI transcribes each clip, and that option ends on 26 February 2027.</>}</p>
       </section>
 
       <section className="panel">

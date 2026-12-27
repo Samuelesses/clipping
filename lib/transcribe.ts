@@ -3,10 +3,9 @@ import fs from "fs/promises";
 import path from "path";
 import { resolveExecutablePath, run } from "./exec";
 import { createOpenAIClient } from "./openaiKey";
-import { pool } from "./pool";
 import { NonRetryableError, withRetry } from "./retry";
 import { DATA, withLock } from "./store";
-import type { Line, Range, Word } from "./types";
+import type { Range, Word } from "./types";
 
 const MODEL_FILE = "ggml-large-v3-turbo-q5_0.bin";
 const MODEL_URL = `https://huggingface.co/ggerganov/whisper.cpp/resolve/main/${MODEL_FILE}`;
@@ -59,7 +58,10 @@ export function cleanWords(words: Word[]): Word[] {
   return out;
 }
 
-/** Word timings for part of a media file. Times are seconds into that file. */
+/**
+ * Word timings for a clip, so it can have captions. Only ever used on the short section a clip
+ * is cut from. Whole streams are never transcribed.
+ */
 export async function transcribe(file: string, range: Range, scratch: string): Promise<Word[]> {
   const cli = await localWhisper();
   const base = path.join(scratch, `speech-${Math.round(range.start * 1000)}-${Math.round(range.end * 1000)}`);
@@ -83,7 +85,7 @@ export async function transcribe(file: string, range: Range, scratch: string): P
         } catch (err) {
           const status = (err as { status?: number }).status;
           if (status === 401) throw new NonRetryableError("OpenAI rejected your API key. Check it in Settings.");
-          if (status === 404 || status === 410) throw new NonRetryableError("OpenAI has retired whisper-1. Run `brew install whisper-cpp` to transcribe on this computer instead.");
+          if (status === 404 || status === 410) throw new NonRetryableError("OpenAI has retired whisper-1. Run `brew install whisper-cpp` to make captions on this computer instead.");
           throw err;
         }
       });
@@ -93,36 +95,4 @@ export async function transcribe(file: string, range: Range, scratch: string): P
     await Promise.all(["wav", "mp3", "json"].map((x) => fs.rm(`${base}.${x}`, { force: true })));
   }
   return cleanWords(words).map((w) => ({ ...w, start: w.start + range.start, end: w.end + range.start }));
-}
-
-export function toLines(words: Word[]): Line[] {
-  const lines: Line[] = [];
-  let cur: Word[] = [];
-  const flush = () => {
-    if (cur.length) lines.push({ start: cur[0].start, end: cur[cur.length - 1].end, text: cur.map((w) => w.text).join(" ") });
-    cur = [];
-  };
-  for (const w of words) {
-    const prev = cur[cur.length - 1];
-    if (prev && (w.start - prev.end > 0.7 || cur.length >= 16 || /[.?!]$/.test(prev.text))) flush();
-    cur.push(w);
-  }
-  flush();
-  return lines;
-}
-
-export async function transcribeRegions(file: string, regions: Range[], scratch: string, onProgress: (f: number) => void): Promise<Line[]> {
-  let done = 0;
-  // Local speech recognition already uses the whole machine, so it runs one part at a time.
-  const parts = await pool(regions, (await localWhisper()) ? 1 : 4, async (r) => {
-    const save = path.join(scratch, `lines-${Math.round(r.start)}-${Math.round(r.end)}.json`);
-    let lines = existsSync(save) ? (JSON.parse(await fs.readFile(save, "utf8")) as Line[]) : null;
-    if (!lines) {
-      lines = toLines(await transcribe(file, r, scratch));
-      await fs.writeFile(save, JSON.stringify(lines));
-    }
-    onProgress(++done / regions.length);
-    return lines;
-  });
-  return parts.flat().sort((a, b) => a.start - b.start);
 }

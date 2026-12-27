@@ -4,7 +4,7 @@ import type { ZodType } from "zod";
 import { createOpenAIClient } from "./openaiKey";
 import { NonRetryableError, withRetry } from "./retry";
 
-/** The scout reads whole streams, so it is the cheaper model. The editor makes the final call on each clip. */
+/** The scout reads existing transcripts, so it is the cheaper model. The editor makes the final call on each clip. */
 const MODELS = {
   scout: [process.env.OPENAI_SCOUT_MODEL, "gpt-6.1-terra", "gpt-5.2"],
   editor: [process.env.OPENAI_EDITOR_MODEL, "gpt-6.2-sol", "gpt-5.2"],

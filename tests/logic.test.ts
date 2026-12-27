@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fromViewerClips, overlap, rank, regionsFor } from "../lib/detect";
+import { fromReactions, fromViewerClips, overlap, rank, regionsFor } from "../lib/detect";
 import { snap, validCam } from "../lib/editor";
 import { allowance, nextSlot, pickWinner } from "../lib/publisher";
 import { clearOfCam, cropTo, lengthOf, mapTime, mapWords, tighten } from "../lib/render";
-import { buildSignals, excitement, hotWindows } from "../lib/signals";
+import { buildSignals, excitement, peaks } from "../lib/signals";
 import { fitHook, groupWords } from "../lib/subtitles";
-import { cleanWords, toLines } from "../lib/transcribe";
+import { cleanWords } from "../lib/transcribe";
 import { parseDuration } from "../lib/twitch";
 import { DEFAULT_SETTINGS, type Clip } from "../lib/types";
 
@@ -25,15 +25,14 @@ test("constant loudness is not excitement, a sudden shout is", () => {
   assert.ok(excitement(db)[300] > 0.9);
 });
 
-test("viewer clips outweigh noise when picking windows", () => {
+test("viewer clips outweigh noise when picking moments", () => {
   const db = new Array(3000).fill(-30);
   for (let i = 1000; i < 1005; i++) db[i] = -10;
   const s = buildSignals(db, [{ at: 2000, views: 50000, title: "" }, { at: 2003, views: 900, title: "" }], [], 3000);
-  const [first] = hotWindows(s.heat, 1);
-  assert.ok(first.start < 2000 && first.end > 2000);
-  const both = hotWindows(s.heat, 5);
-  assert.equal(both.length, 2);
-  for (let i = 1; i < both.length; i++) assert.ok(both[i].start >= both[i - 1].end);
+  assert.ok(Math.abs(peaks(s.heat, 1)[0] - 2000) < 15);
+  const found = fromReactions(s.heat, 5);
+  assert.equal(found.length, 2);
+  assert.ok(found.every((c) => c.end - c.start <= 60));
 });
 
 test("regions cover the whole stream", () => {
@@ -106,7 +105,6 @@ test("transcript junk is dropped", () => {
   const w = ["[Music", "playing]", "you", "you", "you", "you", "you", "hello", "♪", "."].map((text, i) => ({ text, start: i, end: i + 0.5 }));
   assert.deepEqual(cleanWords(w).map((x) => x.text).slice(-1), ["hello"]);
   assert.equal(cleanWords(w).filter((x) => x.text === "you").length, 3);
-  assert.equal(toLines(say("a b c", 0)).length, 1);
 });
 
 const DAY = 86_400_000;
