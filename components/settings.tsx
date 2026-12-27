@@ -7,6 +7,7 @@ const hour = (h: number) => `${String(h % 24).padStart(2, "0")}:00`;
 
 export function Settings({ state, send }: { state: State; send: Send }) {
   const c = state.connected, s = state.settings;
+  const [checking, setChecking] = useState(false);
   const [key, setKey] = useState("");
   const [tw, setTw] = useState({ clientId: "", clientSecret: "" });
   const save = (prefs: Partial<Prefs>) => send("/api/settings", { prefs });
@@ -51,6 +52,15 @@ export function Settings({ state, send }: { state: State; send: Send }) {
         <h2>YouTube</h2>
         {c.youtube ? <p className="linked">Posting to {c.youtube} <button className="link" onClick={() => off("youtube")}>Disconnect</button></p> : <>
           <ol className="steps">
+            <li>Open the YouTube window and log in to the channel you want to post to.</li>
+            <li>When your channel’s page shows, come back here and press Finish connecting.</li>
+          </ol>
+          <div className="group">
+            <button onClick={() => send("/api/posting", { action: "youtube-login" })}>Open the YouTube window</button>
+            <button className="primary" disabled={checking} onClick={async () => { setChecking(true); await send("/api/posting", { action: "youtube-check" }); setChecking(false); }}>{checking ? "Checking" : "Finish connecting"}</button>
+          </div>
+          <details><summary>Use Google Cloud instead</summary>
+          <ol className="steps">
             <li>In <a href="https://console.cloud.google.com" target="_blank" rel="noreferrer">Google Cloud</a>, create a project and enable YouTube Data API v3 and YouTube Analytics API.</li>
             <li>Set the OAuth consent screen to External and publish it to production.</li>
             <li>Create an OAuth client of type Desktop app and download its JSON file.</li>
@@ -59,6 +69,7 @@ export function Settings({ state, send }: { state: State; send: Send }) {
             <label className="button">{c.youtubeClient ? "Replace file" : "Choose the JSON file"}<input type="file" accept=".json,application/json" className="sr" onChange={async (e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) await send("/api/settings", { youtubeFile: await f.text() }); }} /></label>
             {c.youtubeClient && <a className="button primary" href="/api/youtube/connect">Log in with Google</a>}
           </div>
+          </details>
         </>}
       </section>
 

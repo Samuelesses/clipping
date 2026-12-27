@@ -162,6 +162,9 @@ progress::-moz-progress-bar { background: var(--accent); }
 .panel .inline { display: flex; gap: 10px; width: 100%; flex-wrap: wrap; }
 .panel .inline input { flex: 1 1 200px; }
 .steps { list-style: decimal; padding-left: 22px; display: grid; gap: 6px; }
+.panel details { width: 100%; }
+.panel summary { cursor: pointer; color: var(--muted); }
+.panel details > * + * { margin-top: 12px; }
 .linked { font-weight: 600; }
 .linked .link { font-weight: 400; color: var(--muted); margin-left: 10px; }
 .row { display: flex; justify-content: space-between; align-items: center; gap: 20px; width: 100%; }

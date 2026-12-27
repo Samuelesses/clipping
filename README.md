@@ -31,7 +31,7 @@ Whole streams are never transcribed. Only the minute or so around each possible 
 - silences removed, unless something loud is happening
 - a zoom on the punchline, and even volume
 
-**Posting.** Approved clips go to YouTube through its API, spread across the day. It starts at 10 a day, adds 5 each day, and waits if YouTube says you've hit a limit. When every clip in a batch has been up for 48 hours, the one with the most views wins, adjusted for watch time once YouTube has it for all of them.
+**Posting.** Approved clips go to YouTube, spread across the day. By default they go through YouTube Studio in a Chrome window you log in to once. If you can use Google Cloud, connecting its API instead is steadier and adds watch time to the results. It starts at 10 a day, adds 5 each day, and waits if YouTube says you've hit a limit. When every clip in a batch has been up for 48 hours, the one with the most views wins, adjusted for watch time once YouTube has it for all of them.
 
 To upload one clip right now, open it, type how many times and press Upload. Every upload is tracked separately and counts towards a batch. **Test TikTok** in the same place fills in TikTok's upload page and stops before posting.
 

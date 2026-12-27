@@ -4,6 +4,7 @@ import { kick, recover } from "./pipeline";
 import { clipFile, posterFile, remove, get, getPosting, getSecrets, getSettings, list, newId, put, update, updatePosting, withLock, type PostingState } from "./store";
 import { post } from "./tiktok";
 import type { Batch, Clip, Settings, Stat } from "./types";
+import { publicStats, uploadInWindow } from "./studio";
 import { stats, upload, UploadError } from "./youtube";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -61,7 +62,7 @@ export function pickWinner(clips: Clip[], compareHours: number): Clip | null {
 export async function postNext(mode: "auto" | "now" | "rush" = "auto"): Promise<boolean> {
   return withLock("youtube-upload", async () => {
     const [s, p, secrets] = await Promise.all([getSettings(), getPosting(), getSecrets()]);
-    if (!secrets.youtube || (mode === "auto" && !s.autoPost)) return false;
+    if (!(secrets.youtube || secrets.youtubeWindow) || (mode === "auto" && !s.autoPost)) return false;
     if (mode === "rush" && p.pausedUntil > Date.now()) return false; // YouTube said wait
     const clips = await list("clips");
     const posted = clips.flatMap((c) => (c.youtube?.postedAt ? [c.youtube.postedAt] : []));
@@ -75,7 +76,7 @@ export async function postNext(mode: "auto" | "now" | "rush" = "auto"): Promise<
 
     await update("clips", clip.id, (c) => { c.youtube = { state: "uploading" }; });
     try {
-      const videoId = await upload(clip, clipFile(clip.id));
+      const videoId = await (secrets.youtube ? upload : uploadInWindow)(clip, clipFile(clip.id));
       const now = Date.now();
       await update("clips", clip.id, (c) => { c.youtube = { state: "posted", videoId, postedAt: now }; });
       await updatePosting((x) => { x.lastUploadAt = now; x.rampStart ||= now; x.pauseReason = ""; x.pausedUntil = 0; });
@@ -105,7 +106,8 @@ export async function postNext(mode: "auto" | "now" | "rush" = "auto"): Promise<
 
 /** Queues the same clip to go up several times, straight away. Each upload is tracked on its own. */
 export async function uploadTimes(id: string, times: number): Promise<void> {
-  if (!(await getSecrets()).youtube) throw new Error("Connect YouTube in Settings first.");
+  const secrets = await getSecrets();
+  if (!secrets.youtube && !secrets.youtubeWindow) throw new Error("Connect YouTube in Settings first.");
   const clip = await get("clips", id);
   if (!clip || clip.status !== "ready" || !existsSync(clipFile(id))) throw new Error("That clip isn't ready to upload.");
   let left = times;
@@ -157,11 +159,18 @@ async function addToBatch(clipId: string, size: number) {
 
 export async function refreshStats(force = false): Promise<void> {
   const [s, p, secrets] = await Promise.all([getSettings(), getPosting(), getSecrets()]);
-  if (!secrets.youtube || (!force && Date.now() - p.statsAt < HOUR / 2)) return;
-  const clips = (await list("clips")).filter((c) => c.youtube?.videoId && (!c.youtube.result || Date.now() - c.youtube.postedAt! < 14 * DAY));
+  if (!(secrets.youtube || secrets.youtubeWindow) || (!force && Date.now() - p.statsAt < HOUR / 2)) return;
+  const clips = (await list("clips")).filter((c) => {
+    const y = c.youtube;
+    if (!y?.videoId || (y.result && Date.now() - y.postedAt! >= 14 * DAY)) return false;
+    if (secrets.youtube || force) return true;
+    // Without the API each clip is its own request, so check less often until its result is due.
+    const due = !y.result && Date.now() - y.postedAt! >= s.compareHours * HOUR;
+    return due || Date.now() - (y.latest?.at ?? 0) >= (y.result ? 24 : 4) * HOUR;
+  });
   await updatePosting((x) => { x.statsAt = Date.now(); });
   if (!clips.length) return;
-  const found = await stats(clips.map((c) => c.youtube!.videoId!));
+  const found = await (secrets.youtube ? stats : publicStats)(clips.map((c) => c.youtube!.videoId!));
   const at = Date.now();
   for (const c of clips) {
     const v = found.get(c.youtube!.videoId!);

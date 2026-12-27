@@ -92,6 +92,8 @@ export interface Secrets {
   twitch?: { clientId: string; clientSecret: string };
   youtubeClient?: { clientId: string; clientSecret: string };
   youtube?: { refreshToken: string; accessToken: string; expiresAt: number; channel: string };
+  /** Logged in through the Chrome window instead of Google Cloud. */
+  youtubeWindow?: { channel: string };
 }
 const secretsFile = path.join(DATA, "secrets", "accounts.json");
 export const getSecrets = async (): Promise<Secrets> => (await readJson<Secrets>(secretsFile)) ?? {};

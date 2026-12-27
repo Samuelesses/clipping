@@ -2,6 +2,7 @@ import { z } from "zod";
 import { reply } from "@/lib/http";
 import { clearOpenAIKey, saveOpenAIKey } from "@/lib/openaiKey";
 import { getSettings, saveSettings, updatePosting, updateSecrets } from "@/lib/store";
+import { forgetLogin } from "@/lib/studio";
 import { checkTwitch } from "@/lib/twitch";
 import { parseClientFile } from "@/lib/youtube";
 
@@ -35,5 +36,8 @@ export const POST = (req: Request) => reply(async () => {
   }
   if (b.disconnect === "openai") await clearOpenAIKey();
   if (b.disconnect === "twitch") await updateSecrets((s) => { delete s.twitch; });
-  if (b.disconnect === "youtube") await updateSecrets((s) => { delete s.youtube; });
+  if (b.disconnect === "youtube") {
+    await updateSecrets((s) => { delete s.youtube; });
+    await forgetLogin();
+  }
 });
