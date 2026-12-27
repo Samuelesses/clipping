@@ -5,6 +5,11 @@ import type { Send, State } from "./shared";
 
 const hour = (h: number) => `${String(h % 24).padStart(2, "0")}:00`;
 
+function Opener({ send, action, name }: { send: Send; action: string; name: string }) {
+  const [busy, setBusy] = useState(false);
+  return <button disabled={busy} onClick={async () => { setBusy(true); await send("/api/posting", { action }); setBusy(false); }}>{busy ? "Opening, the first time can take a minute" : `Open the ${name} window`}</button>;
+}
+
 export function Settings({ state, send }: { state: State; send: Send }) {
   const c = state.connected, s = state.settings;
   const [checking, setChecking] = useState(false);
@@ -56,7 +61,7 @@ export function Settings({ state, send }: { state: State; send: Send }) {
             <li>When your channel’s page shows, come back here and press Finish connecting.</li>
           </ol>
           <div className="group">
-            <button onClick={() => send("/api/posting", { action: "youtube-login" })}>Open the YouTube window</button>
+            <Opener send={send} action="youtube-login" name="YouTube" />
             <button className="primary" disabled={checking} onClick={async () => { setChecking(true); await send("/api/posting", { action: "youtube-check" }); setChecking(false); }}>{checking ? "Checking" : "Finish connecting"}</button>
           </div>
           <details><summary>Use Google Cloud instead</summary>
@@ -75,8 +80,8 @@ export function Settings({ state, send }: { state: State; send: Send }) {
 
       <section className="panel">
         <h2>TikTok</h2>
-        <p>Opens a Chrome window that stays logged in. Only the winner of each batch is posted, one a day at most.</p>
-        <button onClick={() => send("/api/posting", { action: "tiktok-login" })}>Open the TikTok window</button>
+        <p>Opens its own window that stays logged in. Only the winner of each batch is posted, one a day at most.</p>
+        <Opener send={send} action="tiktok-login" name="TikTok" />
         {toggle("tiktokAuto", "Post the winner without asking", "When this is off, everything is filled in and you press Post.")}
       </section>
 

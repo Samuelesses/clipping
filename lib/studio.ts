@@ -1,52 +1,34 @@
 import { spawn, type ChildProcess } from "child_process";
-import { existsSync } from "fs";
 import fs from "fs/promises";
-import path from "path";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
+import { findBrowser, profiles } from "./chrome";
 import { run } from "./exec";
 import { pool } from "./pool";
-import { DATA, updateSecrets, withLock } from "./store";
+import { updateSecrets, withLock } from "./store";
 import type { Clip } from "./types";
 import { UploadError } from "./youtube";
 import { cookieArgs } from "./ytdlp";
 
 /**
- * Uploads through YouTube Studio in a visible Chrome window, for anyone who can't or doesn't
+ * Uploads through YouTube Studio in a visible browser window, for anyone who can't or doesn't
  * want to set up Google Cloud.
  *
- * You log in yourself, in an ordinary Chrome window the app only opens. Uploads then use that
- * same Chrome profile. Nothing here hides that the uploads are automated, and if Google asks
+ * You log in yourself, in an ordinary window the app only opens. Uploads then use that
+ * same browser profile. Nothing here hides that the uploads are automated, and if Google asks
  * for a login or a check, it stops and leaves that to you.
  */
-const PROFILE = path.join(DATA, "youtube-chrome");
 const STUDIO = process.env.YOUTUBE_STUDIO_URL || "https://studio.youtube.com";
 const UPLOAD = process.env.YOUTUBE_UPLOAD_URL || "https://www.youtube.com/upload";
 
 const shared = globalThis as typeof globalThis & { __clippingStudio?: BrowserContext | null; __clippingLogin?: ChildProcess | null };
 
-function chromePath(): string {
-  const home = process.env.HOME ?? "", local = process.env.LOCALAPPDATA ?? "";
-  const places = [
-    process.env.CHROME_PATH,
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    `${home}/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`,
-    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
-    `${local}\\Google\\Chrome\\Application\\chrome.exe`,
-    "/usr/bin/google-chrome",
-  ];
-  const found = places.find((p) => p && existsSync(p));
-  if (!found) throw new Error("Google Chrome isn't installed on this computer.");
-  return found;
-}
-
-/** Opens a normal Chrome window, with its own profile, for you to log in to YouTube. */
+/** Opens a normal browser window, with its own profile, for you to log in to YouTube. */
 export async function openLogin(): Promise<void> {
-  const bin = chromePath();
+  const { bin, profile } = await findBrowser("youtube");
   await shared.__clippingStudio?.close().catch(() => {});
-  await fs.mkdir(PROFILE, { recursive: true });
+  await fs.mkdir(profile, { recursive: true });
   if (shared.__clippingLogin?.exitCode === null) return; // already open
-  const child = spawn(bin, [`--user-data-dir=${PROFILE}`, "--no-first-run", "--no-default-browser-check", STUDIO], { stdio: "ignore" });
+  const child = spawn(bin, [`--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", STUDIO], { stdio: "ignore" });
   child.on("error", () => { shared.__clippingLogin = null; });
   child.on("exit", () => { shared.__clippingLogin = null; });
   shared.__clippingLogin = child;
@@ -63,17 +45,17 @@ async function closeLogin() {
 async function browser(): Promise<BrowserContext> {
   if (shared.__clippingStudio) return shared.__clippingStudio;
   await closeLogin();
+  const { bin, profile } = await findBrowser("youtube");
   try {
-    const ctx = await chromium.launchPersistentContext(PROFILE, {
-      executablePath: chromePath(), headless: process.env.YOUTUBE_HEADLESS === "1", viewport: null,
-      // Without these two, Chrome on a Mac can't read the login it saved in the ordinary window.
+    const ctx = await chromium.launchPersistentContext(profile, {
+      executablePath: bin, headless: process.env.YOUTUBE_HEADLESS === "1", viewport: null,
+      // Without these two, the browser on a Mac can't read the login it saved in the ordinary window.
       ignoreDefaultArgs: ["--use-mock-keychain", "--password-store=basic"],
     });
     shared.__clippingStudio = ctx;
     ctx.on("close", () => { shared.__clippingStudio = null; });
     return ctx;
-  } catch (err) {
-    if (/isn't installed/.test((err as Error).message)) throw err;
+  } catch {
     throw new UploadError("Couldn't open the YouTube window. If it's still open from logging in, quit it and try again.", "login");
   }
 }
@@ -103,7 +85,7 @@ export async function confirmLogin(): Promise<string> {
 export async function forgetLogin(): Promise<void> {
   await closeLogin();
   await shared.__clippingStudio?.close().catch(() => {});
-  await fs.rm(PROFILE, { recursive: true, force: true });
+  for (const p of profiles("youtube")) await fs.rm(p, { recursive: true, force: true });
   await updateSecrets((s) => { delete s.youtubeWindow; });
 }
 

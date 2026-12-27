@@ -11,7 +11,7 @@ npm run build
 npm start
 ```
 
-Open http://localhost:3000 and connect your accounts in Settings, where each one has its steps. You also need Google Chrome for TikTok. Keep the app running while you want it to post.
+Open http://localhost:3000 and connect your accounts in Settings, where each one has its steps. YouTube and TikTok open in their own browser window: Google Chrome if you have it, otherwise a copy of Chromium the app downloads the first time. Keep the app running while you want it to post.
 
 ## How it works
 
@@ -31,11 +31,11 @@ Whole streams are never transcribed. Only the minute or so around each possible 
 - silences removed, unless something loud is happening
 - a zoom on the punchline, and even volume
 
-**Posting.** Approved clips go to YouTube, spread across the day. By default they go through YouTube Studio in a Chrome window you log in to once. If you can use Google Cloud, connecting its API instead is steadier and adds watch time to the results. It starts at 10 a day, adds 5 each day, and waits if YouTube says you've hit a limit. When every clip in a batch has been up for 48 hours, the one with the most views wins, adjusted for watch time once YouTube has it for all of them.
+**Posting.** Approved clips go to YouTube, spread across the day. By default they go through YouTube Studio in a browser window you log in to once. If you can use Google Cloud, connecting its API instead is steadier and adds watch time to the results. It starts at 10 a day, adds 5 each day, and waits if YouTube says you've hit a limit. When every clip in a batch has been up for 48 hours, the one with the most views wins, adjusted for watch time once YouTube has it for all of them.
 
 To upload one clip right now, open it, type how many times and press Upload. Every upload is tracked separately and counts towards a batch. **Test TikTok** in the same place fills in TikTok's upload page and stops before posting.
 
-**TikTok.** Opens a Chrome window you log in to once. It posts only winners, one a day at most. It checks the video is set to Everyone, waits for TikTok's own content check, and hands over to you if anything looks wrong.
+**TikTok.** Opens a window you log in to once. It posts only winners, one a day at most. It checks the video is set to Everyone, waits for TikTok's own content check, and hands over to you if anything looks wrong.
 
 After ten clips have results, what worked and what didn't is given to the model when it picks new ones.
 

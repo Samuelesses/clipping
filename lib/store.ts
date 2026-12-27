@@ -92,7 +92,7 @@ export interface Secrets {
   twitch?: { clientId: string; clientSecret: string };
   youtubeClient?: { clientId: string; clientSecret: string };
   youtube?: { refreshToken: string; accessToken: string; expiresAt: number; channel: string };
-  /** Logged in through the Chrome window instead of Google Cloud. */
+  /** Logged in through the browser window instead of Google Cloud. */
   youtubeWindow?: { channel: string };
 }
 const secretsFile = path.join(DATA, "secrets", "accounts.json");
