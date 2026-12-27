@@ -130,6 +130,10 @@ progress::-moz-progress-bar { background: var(--accent); }
 .check, .switch { display: flex; gap: 10px; align-items: start; font-size: 15px; cursor: pointer; }
 .check input, .switch input { margin-top: 3px; }
 
+.upload { border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 10px; }
+.upload input { width: 70px; margin: 0 4px; }
+.upload .notice { margin: 0; }
+
 .queue { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; padding: 24px 0 32px; border-top: 1px solid var(--line); }
 .next { display: grid; gap: 6px; align-content: start; }
 .next .group { margin-top: 10px; }

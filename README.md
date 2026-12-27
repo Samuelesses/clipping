@@ -33,6 +33,8 @@ Whole streams are never transcribed. Only the minute or so around each possible 
 
 **Posting.** Approved clips go to YouTube through its API, spread across the day. It starts at 10 a day, adds 5 each day, and waits if YouTube says you've hit a limit. When every clip in a batch has been up for 48 hours, the one with the most views wins, adjusted for watch time once YouTube has it for all of them.
 
+To upload one clip right now, open it, type how many times and press Upload. Every upload is tracked separately and counts towards a batch. **Test TikTok** in the same place fills in TikTok's upload page and stops before posting.
+
 **TikTok.** Opens a Chrome window you log in to once. It posts only winners, one a day at most. It checks the video is set to Everyone, waits for TikTok's own content check, and hands over to you if anything looks wrong.
 
 After ten clips have results, what worked and what didn't is given to the model when it picks new ones.

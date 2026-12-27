@@ -1,6 +1,7 @@
 import { existsSync } from "fs";
+import fs from "fs/promises";
 import { kick, recover } from "./pipeline";
-import { clipFile, get, getPosting, getSecrets, getSettings, list, newId, put, update, updatePosting, withLock, type PostingState } from "./store";
+import { clipFile, posterFile, remove, get, getPosting, getSecrets, getSettings, list, newId, put, update, updatePosting, withLock, type PostingState } from "./store";
 import { post } from "./tiktok";
 import type { Batch, Clip, Settings, Stat } from "./types";
 import { stats, upload, UploadError } from "./youtube";
@@ -53,15 +54,20 @@ export function pickWinner(clips: Clip[], compareHours: number): Clip | null {
   return top > 0 ? best : null;
 }
 
-export async function postNext(force = false): Promise<void> {
-  await withLock("youtube-upload", async () => {
+/**
+ * Uploads one clip. "auto" waits for its slot, "now" ignores the schedule, and "rush" only
+ * takes clips someone asked to upload by hand. Returns whether something went up.
+ */
+export async function postNext(mode: "auto" | "now" | "rush" = "auto"): Promise<boolean> {
+  return withLock("youtube-upload", async () => {
     const [s, p, secrets] = await Promise.all([getSettings(), getPosting(), getSecrets()]);
-    if (!secrets.youtube || (!s.autoPost && !force)) return;
+    if (!secrets.youtube || (mode === "auto" && !s.autoPost)) return false;
+    if (mode === "rush" && p.pausedUntil > Date.now()) return false; // YouTube said wait
     const clips = await list("clips");
     const posted = clips.flatMap((c) => (c.youtube?.postedAt ? [c.youtube.postedAt] : []));
-    if (!force && nextSlot(s, p, posted, Date.now()) > Date.now()) return;
-    const waiting = clips.filter((c) => c.decision === "approved" && c.status === "ready" && !c.youtube && existsSync(clipFile(c.id)));
-    if (!waiting.length) return;
+    if (mode === "auto" && nextSlot(s, p, posted, Date.now()) > Date.now()) return false;
+    const waiting = clips.filter((c) => c.decision === "approved" && c.status === "ready" && !c.youtube && (mode !== "rush" || c.rush) && existsSync(clipFile(c.id)));
+    if (!waiting.length) return false;
     // Best first, but not the same stream twice in a row when there is a choice.
     const lastPosted = clips.filter((c) => c.youtube?.postedAt).sort((a, b) => b.youtube!.postedAt! - a.youtube!.postedAt!)[0];
     waiting.sort((a, b) => b.score - a.score);
@@ -74,6 +80,7 @@ export async function postNext(force = false): Promise<void> {
       await update("clips", clip.id, (c) => { c.youtube = { state: "posted", videoId, postedAt: now }; });
       await updatePosting((x) => { x.lastUploadAt = now; x.rampStart ||= now; x.pauseReason = ""; x.pausedUntil = 0; });
       await addToBatch(clip.id, s.batchSize);
+      return true;
     } catch (err) {
       const kind = err instanceof UploadError ? err.kind : "unknown";
       const message = (err as Error).message;
@@ -90,8 +97,54 @@ export async function postNext(force = false): Promise<void> {
         await update("clips", clip.id, (c) => { c.youtube = { state: "failed", error: kind === "clip" ? message : `${message} Check your channel before retrying, in case it went up.` }; });
         await updatePosting((x) => { x.lastUploadAt = Date.now(); });
       }
-      if (force) throw err;
+      if (mode === "now") throw err;
+      return false;
     }
+  });
+}
+
+/** Queues the same clip to go up several times, straight away. Each upload is tracked on its own. */
+export async function uploadTimes(id: string, times: number): Promise<void> {
+  if (!(await getSecrets()).youtube) throw new Error("Connect YouTube in Settings first.");
+  const clip = await get("clips", id);
+  if (!clip || clip.status !== "ready" || !existsSync(clipFile(id))) throw new Error("That clip isn't ready to upload.");
+  let left = times;
+  const fresh = await update("clips", id, (c) => { if (!c.youtube && !c.rush) { c.decision = "approved"; c.rush = true; left--; } });
+  if (!fresh) return;
+  for (let i = 0; i < left; i++) {
+    const copy: Clip = { ...fresh, id: newId(), copyOf: clip.copyOf ?? id, decision: "approved", rush: true, createdAt: Date.now() + i };
+    delete copy.youtube;
+    delete copy.tiktokTest;
+    for (const [from, to] of [[clipFile(id), clipFile(copy.id)], [posterFile(id), posterFile(copy.id)]]) await fs.link(from, to).catch(() => fs.copyFile(from, to));
+    await put("clips", copy);
+  }
+}
+
+export async function runRush(): Promise<void> {
+  while (await postNext("rush"));
+}
+
+/** Drops any repeat uploads that haven't started. */
+export async function stopRush(): Promise<void> {
+  await withLock("youtube-upload", async () => {
+    for (const c of await list("clips")) {
+      if (!c.rush || c.youtube) continue;
+      if (c.copyOf) {
+        await remove("clips", c.id);
+        await Promise.all([clipFile(c.id), posterFile(c.id)].map((f) => fs.rm(f, { force: true })));
+      } else await update("clips", c.id, (x) => { x.rush = false; });
+    }
+  });
+}
+
+/** Fills in TikTok's upload page with any clip and stops before posting. */
+export async function testTiktok(id: string): Promise<void> {
+  await update("clips", id, (c) => { c.tiktokTest = { state: "running", message: "Filling in TikTok's upload page. This can take a few minutes." }; });
+  await withLock("tiktok", async () => {
+    const clip = await get("clips", id);
+    if (!clip) return;
+    const { state, message } = await post(clip, clipFile(id), false);
+    await update("clips", id, (c) => { c.tiktokTest = { state: state === "failed" ? "failed" : "needs-you", message }; });
   });
 }
 
@@ -150,6 +203,7 @@ export async function postWinner(batchId: string, pressPost: boolean): Promise<v
 }
 
 async function tick() {
+  await runRush();
   await postNext();
   await refreshStats();
   await decideWinners();
@@ -169,6 +223,9 @@ export async function startWorker() {
   await recover();
   for (const c of await list("clips")) if (c.youtube?.state === "uploading") {
     await update("clips", c.id, (x) => { x.youtube = { state: "failed", error: "The app closed during this upload. Check your channel before retrying, in case it went up." }; });
+  }
+  for (const c of await list("clips")) if (c.tiktokTest?.state === "running") {
+    await update("clips", c.id, (x) => { x.tiktokTest = { state: "failed", message: "The app closed during the test. Try it again." }; });
   }
   for (const b of await list("batches")) if (b.tiktok?.state === "posting") {
     await update("batches", b.id, (x) => { x.tiktok = { state: "needs-you", message: "The app closed while posting. Check TikTok before trying again." }; });

@@ -41,7 +41,7 @@ const timestamp = (s: number) => `${Math.floor(s / 3600)}:${String(Math.floor(s 
 
 /** What has actually worked on this channel so far, fed back to the model once there is enough of it. */
 async function lessons(): Promise<string> {
-  const done = (await list("clips")).filter((c) => c.youtube?.result).sort((a, b) => b.youtube!.result!.score - a.youtube!.result!.score);
+  const done = (await list("clips")).filter((c) => c.youtube?.result && !c.copyOf).sort((a, b) => b.youtube!.result!.score - a.youtube!.result!.score);
   if (done.length < 10) return "";
   const line = (c: Clip) => `- ${c.youtube!.result!.views} views${c.youtube!.result!.watched ? `, ${Math.round(c.youtube!.result!.watched)}% watched` : ""}: "${c.hook}" (${c.reason})`;
   return `\n\nResults from this channel's own posts. Learn from the pattern, don't copy the wording.\nBest:\n${done.slice(0, 6).map(line).join("\n")}\nWorst:\n${done.slice(-6).map(line).join("\n")}`;
@@ -128,7 +128,7 @@ async function work(id: string) {
 
     const settings = await getSettings();
     const seen = new Set((await readJson<number[]>(path.join(dir, "seen.json"))) ?? []);
-    let made = (await list("clips")).filter((c) => c.projectId === id && c.status === "ready").length;
+    let made = (await list("clips")).filter((c) => c.projectId === id && c.status === "ready" && !c.copyOf).length;
     // Look a little past the target, but never scrape the barrel to fill it.
     const tries = Math.min(candidates.length, Math.ceil(project.target * 2) + 3);
     if (await localWhisper()) {

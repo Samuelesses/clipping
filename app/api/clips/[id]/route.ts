@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { reply, type Ctx } from "@/lib/http";
 import { render } from "@/lib/pipeline";
+import { runRush, testTiktok, uploadTimes } from "@/lib/publisher";
 import { get, update } from "@/lib/store";
 
 const Body = z.object({
@@ -32,4 +33,23 @@ export const PATCH = (req: Request, { params }: Ctx) => reply(async () => {
     if (b.retryUpload && c.youtube?.state === "failed") delete c.youtube;
   });
   if (b.render) void render(id);
+});
+
+const Action = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("upload"), times: z.number().int().min(1).max(50) }),
+  z.object({ action: z.literal("tiktok-test") }),
+]);
+
+export const POST = (req: Request, { params }: Ctx) => reply(async () => {
+  const { id } = await params;
+  const b = Action.safeParse(await req.json());
+  if (!b.success) throw new Error("Pick a number of uploads from 1 to 50.");
+  if (b.data.action === "upload") {
+    await uploadTimes(id, b.data.times);
+    void runRush();
+  } else {
+    const clip = await get("clips", id);
+    if (clip?.status !== "ready") throw new Error("That clip isn't ready yet.");
+    if (clip.tiktokTest?.state !== "running") void testTiktok(id);
+  }
 });

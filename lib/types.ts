@@ -74,6 +74,11 @@ export interface Clip {
   sectionFile: string;
   version: number;
   createdAt: number;
+  /** Set on repeat uploads: the clip this is another upload of. */
+  copyOf?: string;
+  /** Asked for by hand, so it goes up now instead of waiting for its slot. */
+  rush?: boolean;
+  tiktokTest?: { state: "running" | "needs-you" | "failed"; message: string };
   youtube?: {
     state: "uploading" | "posted" | "failed";
     videoId?: string;
