@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fromReactions, fromViewerClips, overlap, rank, regionsFor } from "../lib/detect";
+import { alreadyClipped, fromReactions, fromViewerClips, overlap, rank, regionsFor } from "../lib/detect";
 import { snap, validCam } from "../lib/editor";
 import { allowance, nextSlot, pickWinner } from "../lib/publisher";
 import { clearOfCam, cropTo, lengthOf, mapTime, mapWords, tighten } from "../lib/render";
@@ -91,6 +91,8 @@ test("viewer clips of the same moment are grouped and ranked", () => {
   const c = fromViewerClips([{ at: 100, views: 500, title: "a" }, { at: 110, views: 90000, title: "b" }, { at: 900, views: 2000, title: "c" }, { at: 3, views: 10, title: "d" }], 1000);
   assert.equal(c.length, 3);
   assert.match(c[0].what, /2 viewers, 90500 views/);
+  assert.equal(alreadyClipped(c[0], [{ start: 90, end: 120 }]), true);
+  assert.equal(alreadyClipped(c[0], [{ start: 40, end: 70 }]), false);
   assert.ok(c[0].start < 100 && c[0].end > 110 && c.every((x) => x.start >= 0 && x.end <= 1000));
 });
 

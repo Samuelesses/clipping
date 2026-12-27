@@ -34,6 +34,8 @@ export interface Project {
   /** Interest curve across the whole stream, 0..1. */
   heat?: number[];
   viewerClips?: number;
+  /** Moments found but not tried yet, so more clips can be made later. */
+  left?: number;
 }
 
 export type Layout = "split" | "focus" | "fit";

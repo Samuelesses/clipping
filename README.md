@@ -24,6 +24,8 @@ Open http://localhost:3000 and connect your accounts in Settings, where each one
 
 Whole streams are never transcribed. Only the minute or so around each possible clip is, to make its captions.
 
+Press *Make more clips* on a stream to carry on down its list. Moments that are already in a clip are skipped.
+
 **Editing.** A model reads every word and looks at ten frames, then decides whether the moment is worth posting and how to cut it. Anything under your minimum score is dropped. Clips get:
 
 - a layout to suit the picture: camera on top, fill the screen, or full width

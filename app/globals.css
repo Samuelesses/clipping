@@ -96,6 +96,8 @@ progress { appearance: none; flex: 1; max-width: 320px; height: 6px; border: 0; 
 progress::-webkit-progress-bar { background: var(--line); }
 progress::-webkit-progress-value { background: var(--accent); }
 progress::-moz-progress-bar { background: var(--accent); }
+.more { margin-top: 14px; }
+.more input { width: 70px; margin: 0 4px; }
 .log { margin-top: 12px; padding: 14px 18px; background: var(--raised); border-radius: 6px; font-size: 14px; color: var(--muted); max-height: 260px; overflow: auto; display: grid; gap: 4px; }
 .clips { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 28px 18px; margin-top: 22px; }
 .tile { display: grid; gap: 8px; }

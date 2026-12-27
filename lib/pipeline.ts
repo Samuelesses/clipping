@@ -2,7 +2,7 @@ import fs from "fs/promises";
 import path from "path";
 import { checkKey } from "./ai";
 import { fetchCaptions } from "./captions";
-import { fromReactions, fromViewerClips, regionsFor, scout, type Candidate } from "./detect";
+import { alreadyClipped, fromReactions, fromViewerClips, overlap, regionsFor, scout, type Candidate } from "./detect";
 import { editClip } from "./editor";
 import { probe } from "./media";
 import { renderClip } from "./render";
@@ -11,7 +11,7 @@ import { buildSignals, downsample, levels, type Signals } from "./signals";
 import { clipFile, get, getSettings, list, newId, posterFile, projectDir, put, readJson, remove, update, writeJson } from "./store";
 import { ensureModel, localWhisper, transcribe } from "./transcribe";
 import { lookUpVideo, viewerClips } from "./twitch";
-import type { Clip, Line, Marker, Project } from "./types";
+import type { Clip, Line, Marker, Project, Range } from "./types";
 import { checkTools, downloadAudio, downloadSection, getInfo, type Info } from "./ytdlp";
 
 const shared = globalThis as typeof globalThis & { __clippingBusy?: boolean; __clippingRenders?: Set<string> };
@@ -101,7 +101,8 @@ async function work(id: string) {
     const popular = fromViewerClips(markers, info.duration);
     // Enough popular clips means the crowd has already found the moments, so skip listening to the whole stream.
     const quick = !project.deep && popular.length >= Math.min(project.target, 6);
-    const candidates = quick ? await fromCrowd() : await fromWholeStream();
+    // Saved, because asking for more clips later has to carry on down this exact list.
+    const candidates = await saved<Candidate[]>("moments", () => (quick ? fromCrowd() : fromWholeStream()));
     await say(`Found ${candidates.length} possible moments${quick ? " from viewer clips" : ""}.`);
     if (!candidates.length) throw new Error("Nothing in this stream was strong enough to clip.");
 
@@ -110,11 +111,12 @@ async function work(id: string) {
       return popular;
     }
     async function fromWholeStream(): Promise<Candidate[]> {
-      await stage("Downloading the sound");
-      const audio = await downloadAudio(url, dir, tick);
-
-      await stage("Listening for reactions");
-      const signals = await saved<Signals>("signals", async () => buildSignals(await levels(audio), markers, info.heatmap, info.duration));
+      const signals = await saved<Signals>("signals", async () => {
+        await stage("Downloading the sound");
+        const audio = await downloadAudio(url, dir, tick);
+        await stage("Listening for reactions");
+        return buildSignals(await levels(audio), markers, info.heatmap, info.duration);
+      });
       await update("projects", id, (p) => { p.heat = downsample(signals.heat, 240); p.viewerClips = markers.length; });
 
       // Only a transcript that already exists is used here. Never transcribe a whole stream.
@@ -122,7 +124,7 @@ async function work(id: string) {
       const lines = await saved<Line[]>("transcript", async () => (await fetchCaptions(url, dir)) ?? []);
       if (!lines.length) {
         await say("This stream has no transcript, so going by its biggest reactions.");
-        return fromReactions(signals.heat, project.target * 2 + 3);
+        return fromReactions(signals.heat, 80);
       }
       await say("Using the stream's existing transcript.");
       await stage("Finding the best moments");
@@ -131,22 +133,31 @@ async function work(id: string) {
 
     const settings = await getSettings();
     const seen = new Set((await readJson<number[]>(path.join(dir, "seen.json"))) ?? []);
+    const mine = async () => (await list("clips")).filter((c) => c.projectId === id && !c.copyOf);
+    const rangeOf = (c: Clip): Range => ({ start: c.sourceStart, end: c.sourceStart + c.plan.end - c.plan.start });
     let made = (await list("clips")).filter((c) => c.projectId === id && c.status === "ready" && !c.copyOf).length;
-    // Look a little past the target, but never scrape the barrel to fill it.
-    const tries = Math.min(candidates.length, Math.ceil(project.target * 2) + 3);
     if (await localWhisper()) {
       await stage("Getting the speech model (first time only)");
       await ensureModel(tick);
     }
     await stage("Editing clips");
     let failures = 0;
-    for (let i = 0; i < tries && made < project.target; i++) {
-      if (!(await get("projects", id))) return; // deleted while running
+    const had = made;
+    let tried = 0, target = project.target;
+    const markSeen = (i: number) => { seen.add(i); return writeJson(path.join(dir, "seen.json"), [...seen]); };
+    for (let i = 0; i < candidates.length; i++) {
+      const now = await get("projects", id); // read again each time, because more clips can be asked for while it runs
+      if (!now) return; // deleted
+      // Look a little past what's wanted, but never scrape the barrel to fill it.
+      target = now.target;
+      if (made >= target || tried >= (target - had) * 2 + 3) break;
       if (seen.has(i)) continue;
+      if (alreadyClipped(candidates[i], (await mine()).map(rangeOf))) { await markSeen(i); continue; }
+      tried++;
       const c = candidates[i];
       const label = timestamp(c.start);
       // Says which moment and which step, so a slow one never looks stuck.
-      const step = (doing: string) => update("projects", id, (x) => { x.stage = `Moment ${i + 1} of up to ${tries}, ${made} made: ${doing}`; x.progress = i / tries; });
+      const step = (doing: string) => update("projects", id, (x) => { x.stage = `Clip ${made + 1} of ${x.target}, trying moment ${i + 1}: ${doing}`; x.progress = made / x.target; });
       try {
         const from = Math.max(0, c.start - PAD), to = Math.min(info.duration, c.end + PAD);
         const section = path.join(dir, `section-${i}.mp4`);
@@ -161,7 +172,11 @@ async function work(id: string) {
           section, duration: p.duration, words, what: c.what, from: Math.min(c.start - from, p.duration - 1), to: Math.min(c.end - from, p.duration),
           title: info.title, channel, lessons: notes, scratch: dir, credit: settings.showCredit ? channel : "",
         });
-        if (!edit.usable || edit.score < settings.minScore) {
+        const range = { start: from + edit.plan.start, end: from + edit.plan.end };
+        if ((await mine()).some((x) => overlap(range, rangeOf(x)) > 0.3)) {
+          await say(`Skipped ${label}: already in another clip.`);
+          await fs.rm(section, { force: true });
+        } else if (!edit.usable || edit.score < settings.minScore) {
           await say(`Skipped ${label}: ${edit.usable ? `scored ${edit.score}, needs ${settings.minScore}` : edit.problem}`);
           await fs.rm(section, { force: true });
         } else {
@@ -177,8 +192,7 @@ async function work(id: string) {
           if (after?.status === "ready") made++;
           else if (after) throw new Error(after.error);
         }
-        seen.add(i);
-        await writeJson(path.join(dir, "seen.json"), [...seen]);
+        await markSeen(i);
         failures = 0;
       } catch (err) {
         if (err instanceof FatalError) throw err;
@@ -187,7 +201,10 @@ async function work(id: string) {
       }
     }
     await update("projects", id, (p) => {
-      p.status = "done"; p.progress = null;
+      p.progress = null;
+      p.status = "done";
+      if (p.target > target) { p.status = "queued"; p.stage = "Waiting"; return; } // more were asked for just as this finished
+      p.left = candidates.length - seen.size;
       p.stage = made ? `${made} clip${made === 1 ? "" : "s"} made` : "Nothing scored high enough";
     });
     for (const f of await fs.readdir(dir)) if (f.startsWith("audio")) await fs.rm(path.join(dir, f), { force: true });

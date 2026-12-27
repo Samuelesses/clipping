@@ -59,9 +59,25 @@ function Stream({ project: p, every, all, filter, send, open }: { project: Proje
           {busy && <progress max={1} value={p.status === "running" && p.progress !== null ? p.progress : p.status === "queued" ? 0 : undefined} />}
         </div>
       )}
+      {p.heat && p.status !== "error" && <More project={p} send={send} />}
       {log && <ol className="log">{p.log.map((l, i) => <li key={i}>{l}</li>)}</ol>}
       {shown.length > 0 && <ul className="clips">{shown.map((c) => <li key={c.id}><Tile clip={c} uploads={uploadsOf(c.id, every)} send={send} open={() => open(c.id)} /></li>)}</ul>}
     </section>
+  );
+}
+
+/** Carries on down the list of moments already found, so nothing is downloaded or picked twice. */
+function More({ project: p, send }: { project: Project; send: Send }) {
+  const [count, setCount] = useState("5");
+  const [busy, setBusy] = useState(false);
+  const n = Math.max(1, Math.min(50, Math.round(Number(count)) || 1));
+  if (p.status === "done" && p.left === 0) return <p className="muted more">Every moment found in this stream has been tried.</p>;
+  return (
+    <form className="more group" onSubmit={async (e) => { e.preventDefault(); setBusy(true); await send(`/api/projects/${p.id}`, { more: n }); setBusy(false); }}>
+      <label>Make <input type="number" min={1} max={50} value={count} onChange={(e) => setCount(e.target.value)} onBlur={() => setCount(String(n))} /> more</label>
+      <button disabled={busy}>{n === 1 ? "Make 1 more clip" : `Make ${n} more clips`}</button>
+      {p.left !== undefined && p.status === "done" && <span className="muted">{compact(p.left)} moment{p.left === 1 ? "" : "s"} left to try</span>}
+    </form>
   );
 }
 

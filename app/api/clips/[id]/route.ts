@@ -29,6 +29,7 @@ export const PATCH = (req: Request, { params }: Ctx) => reply(async () => {
     if (b.description !== undefined) c.description = b.description.replace(/[<>]/g, "");
     if (b.layout) c.plan.layout = b.layout;
     if (b.cuts !== undefined) c.plan.cuts = b.cuts;
+    c.sourceStart += start - c.plan.start; // keeps track of which part of the stream is used
     c.plan.start = start; c.plan.end = end;
     if (b.retryUpload && c.youtube?.state === "failed") delete c.youtube;
   });

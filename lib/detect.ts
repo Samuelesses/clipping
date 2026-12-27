@@ -4,7 +4,7 @@ import { pool } from "./pool";
 import { peakIn, peaks, type Signals } from "./signals";
 import type { Line, Marker, Range } from "./types";
 
-export interface Candidate extends Range { what: string; score: number }
+export interface Candidate extends Range { what: string; score: number; /** The exact second it is about, when known. */ peak?: number }
 
 const CHUNK = 720, OVERLAP = 75;
 const Moments = z.object({
@@ -61,6 +61,10 @@ export function describeRegion(r: Range, lines: Line[], signals: Signals, clips:
 
 export const overlap = (a: Range, b: Range) => Math.max(0, Math.min(a.end, b.end) - Math.max(a.start, b.start)) / Math.min(a.end - a.start, b.end - b.start);
 
+/** Whether a moment is already in one of the clips made from this stream. */
+export const alreadyClipped = (c: Candidate, made: Range[]) =>
+  made.some((m) => (c.peak !== undefined ? c.peak >= m.start && c.peak <= m.end : overlap(c, m) > 0.6));
+
 export function rank(found: Candidate[], heat: number[]): Candidate[] {
   const scored = found.map((c) => ({ ...c, score: c.score * 0.7 + peakIn(heat, c) * 100 * 0.3 })).sort((a, b) => b.score - a.score);
   const kept: Candidate[] = [];
@@ -84,7 +88,7 @@ export function fromViewerClips(clips: Marker[], duration: number): Candidate[] 
   const top = Math.max(1, ...groups.map(weight));
   return groups
     .map((g) => ({
-      start: Math.max(0, g.at - 45), end: Math.min(duration, g.at + 25), score: (100 * weight(g)) / top,
+      peak: g.at, start: Math.max(0, g.at - 45), end: Math.min(duration, g.at + 25), score: (100 * weight(g)) / top,
       what: `Clipped by ${g.clips.length} viewer${g.clips.length === 1 ? "" : "s"}, ${g.clips.reduce((n, c) => n + c.views, 0)} views. They called it: ${g.clips.slice(0, 4).map((c) => `"${c.title.slice(0, 80)}"`).join(", ")}`,
     }))
     .filter((c) => c.end - c.start >= 10)
@@ -94,7 +98,7 @@ export function fromViewerClips(clips: Marker[], duration: number): Candidate[] 
 /** For a stream with no transcript: the biggest reactions, for the editor to judge one by one. */
 export function fromReactions(heat: number[], count: number): Candidate[] {
   return peaks(heat, count).map((p) => ({
-    start: Math.max(0, p - 40), end: Math.min(heat.length, p + 20), score: heat[p] * 100,
+    peak: p, start: Math.max(0, p - 40), end: Math.min(heat.length, p + 20), score: heat[p] * 100,
     what: `Something happens around ${p} seconds into the stream that got a big reaction. Work out what from the words and frames.`,
   }));
 }
