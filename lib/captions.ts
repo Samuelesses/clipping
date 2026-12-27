@@ -1,14 +1,16 @@
 import fs from "fs/promises";
 import path from "path";
 import { run } from "./exec";
-import type { TranscriptSegment, TranscriptWord } from "./types";
 import { cookieArgs } from "./ytdlp";
+
+interface TranscriptWord { start: number; text: string }
+interface TranscriptSegment { start: number; end: number; text: string; words?: TranscriptWord[] }
 
 /**
  * Tries to grab YouTube's own subtitles (manually uploaded or auto-generated) via
  * yt-dlp instead of paying for/needing audio transcription. Returns null if the
  * video has no usable captions (e.g. most Twitch VODs), so the caller can fall
- * back to Whisper.
+ * back to transcribing it.
  */
 export async function fetchCaptions(url: string, workDir: string): Promise<TranscriptSegment[] | null> {
   const outputTemplate = path.join(workDir, "captions");

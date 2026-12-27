@@ -1,15 +1,9 @@
 import type { Metadata } from "next";
+import "@fontsource-variable/hanken-grotesk";
 import "./globals.css";
 
-export const metadata: Metadata = {
-  title: "Vicecut — GTA Clip Studio",
-  description: "Cut GTA livestreams into focused, fast-paced vertical clips.",
-};
+export const metadata: Metadata = { title: "Clipping", description: "Turn streams into clips" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
-  return (
-    <html lang="en">
-      <body>{children}</body>
-    </html>
-  );
+  return <html lang="en"><body>{children}</body></html>;
 }

@@ -1,0 +1,185 @@
+import { existsSync } from "fs";
+import { kick, recover } from "./pipeline";
+import { clipFile, get, getPosting, getSecrets, getSettings, list, newId, put, update, updatePosting, withLock, type PostingState } from "./store";
+import { post } from "./tiktok";
+import type { Batch, Clip, Settings, Stat } from "./types";
+import { stats, upload, UploadError } from "./youtube";
+
+const HOUR = 3_600_000, DAY = 24 * HOUR;
+
+/** How many uploads are allowed today. A new channel starts at 10 a day and adds 5 each day. */
+export function allowance(s: Settings, p: PostingState, now: number): number {
+  const ramp = s.rampUp ? 10 + 5 * Math.max(0, Math.floor((now - (p.rampStart || now)) / DAY)) : 100;
+  return Math.max(1, Math.min(s.perDay, ramp, p.ceiling, 100));
+}
+
+export function postingHours(s: Settings): number {
+  return s.postTo > s.postFrom ? s.postTo - s.postFrom : 24 - s.postFrom + s.postTo;
+}
+
+/** When the next upload may go out, or a reason why none can. */
+export function nextSlot(s: Settings, p: PostingState, posted: number[], now: number): number {
+  const limit = allowance(s, p, now);
+  let at = Math.max(now, p.pausedUntil, p.lastUploadAt + (postingHours(s) * HOUR) / limit);
+  const recent = posted.filter((t) => t > now - DAY).sort((a, b) => a - b);
+  if (recent.length >= limit) at = Math.max(at, recent[recent.length - limit] + DAY);
+  const d = new Date(at), h = d.getHours();
+  const open = s.postTo > s.postFrom ? h >= s.postFrom && h < s.postTo : h >= s.postFrom || h < s.postTo;
+  if (!open) {
+    if (h >= s.postFrom) d.setDate(d.getDate() + 1);
+    d.setHours(s.postFrom, 0, 0, 0);
+  }
+  return d.getTime();
+}
+
+/** Views, lifted or lowered by how much of the clip people watched compared with the batch's average. */
+export function resultScore(stat: Stat, postedAt: number, compareHours: number, averageWatched: number | null): number {
+  const age = Math.max(1, (stat.at - postedAt) / HOUR);
+  const views = stat.views * Math.min(1, compareHours / age); // only matters if the app was closed at the right moment
+  const watched = stat.watched && averageWatched ? Math.max(0.6, Math.min(1.6, stat.watched / averageWatched)) : 1;
+  return views * watched;
+}
+
+export function pickWinner(clips: Clip[], compareHours: number): Clip | null {
+  const done = clips.filter((c) => c.youtube?.result);
+  // Watch time only counts when every clip has it, otherwise late data would skew the result.
+  const watched = done.map((c) => c.youtube!.result!.watched);
+  const average = done.length && watched.every((w) => w) ? watched.reduce<number>((a, b) => a + b!, 0) / watched.length : null;
+  let best: Clip | null = null, top = -1;
+  for (const c of done) {
+    const score = resultScore(c.youtube!.result!, c.youtube!.postedAt!, compareHours, average);
+    if (score > top) { top = score; best = c; }
+  }
+  return top > 0 ? best : null;
+}
+
+export async function postNext(force = false): Promise<void> {
+  await withLock("youtube-upload", async () => {
+    const [s, p, secrets] = await Promise.all([getSettings(), getPosting(), getSecrets()]);
+    if (!secrets.youtube || (!s.autoPost && !force)) return;
+    const clips = await list("clips");
+    const posted = clips.flatMap((c) => (c.youtube?.postedAt ? [c.youtube.postedAt] : []));
+    if (!force && nextSlot(s, p, posted, Date.now()) > Date.now()) return;
+    const waiting = clips.filter((c) => c.decision === "approved" && c.status === "ready" && !c.youtube && existsSync(clipFile(c.id)));
+    if (!waiting.length) return;
+    // Best first, but not the same stream twice in a row when there is a choice.
+    const lastPosted = clips.filter((c) => c.youtube?.postedAt).sort((a, b) => b.youtube!.postedAt! - a.youtube!.postedAt!)[0];
+    waiting.sort((a, b) => b.score - a.score);
+    const clip = waiting.find((c) => c.projectId !== lastPosted?.projectId) ?? waiting[0];
+
+    await update("clips", clip.id, (c) => { c.youtube = { state: "uploading" }; });
+    try {
+      const videoId = await upload(clip, clipFile(clip.id));
+      const now = Date.now();
+      await update("clips", clip.id, (c) => { c.youtube = { state: "posted", videoId, postedAt: now }; });
+      await updatePosting((x) => { x.lastUploadAt = now; x.rampStart ||= now; x.pauseReason = ""; x.pausedUntil = 0; });
+      await addToBatch(clip.id, s.batchSize);
+    } catch (err) {
+      const kind = err instanceof UploadError ? err.kind : "unknown";
+      const message = (err as Error).message;
+      if (kind === "channel-limit" || kind === "quota" || kind === "login") {
+        await update("clips", clip.id, (c) => { delete c.youtube; });
+        const today = posted.filter((t) => t > Date.now() - DAY).length;
+        await updatePosting((x) => {
+          x.pauseReason = message;
+          x.pausedUntil = Date.now() + (kind === "login" ? HOUR : kind === "quota" ? 12 * HOUR : DAY);
+          if (kind === "channel-limit" && today > 0) x.ceiling = today; // what this channel really allows
+        });
+      } else {
+        // The connection may have dropped after YouTube had the whole file, so don't retry blindly.
+        await update("clips", clip.id, (c) => { c.youtube = { state: "failed", error: kind === "clip" ? message : `${message} Check your channel before retrying, in case it went up.` }; });
+        await updatePosting((x) => { x.lastUploadAt = Date.now(); });
+      }
+      if (force) throw err;
+    }
+  });
+}
+
+async function addToBatch(clipId: string, size: number) {
+  const all = await list("batches");
+  const open = all.find((b) => !b.closed);
+  if (open) await update("batches", open.id, (b) => { b.clipIds.push(clipId); b.closed = b.clipIds.length >= size; });
+  else await put("batches", { id: newId(), number: all.length + 1, createdAt: Date.now(), clipIds: [clipId], closed: size <= 1 });
+}
+
+export async function refreshStats(force = false): Promise<void> {
+  const [s, p, secrets] = await Promise.all([getSettings(), getPosting(), getSecrets()]);
+  if (!secrets.youtube || (!force && Date.now() - p.statsAt < HOUR / 2)) return;
+  const clips = (await list("clips")).filter((c) => c.youtube?.videoId && (!c.youtube.result || Date.now() - c.youtube.postedAt! < 14 * DAY));
+  await updatePosting((x) => { x.statsAt = Date.now(); });
+  if (!clips.length) return;
+  const found = await stats(clips.map((c) => c.youtube!.videoId!));
+  const at = Date.now();
+  for (const c of clips) {
+    const v = found.get(c.youtube!.videoId!);
+    if (!v) continue;
+    await update("clips", c.id, (x) => {
+      const y = x.youtube!;
+      y.latest = { at, ...v };
+      if (!y.result && at - y.postedAt! >= s.compareHours * HOUR) y.result = { at, ...v, score: resultScore({ at, ...v }, y.postedAt!, s.compareHours, null) };
+    });
+  }
+}
+
+export async function decideWinners(): Promise<void> {
+  const s = await getSettings();
+  const clips = new Map((await list("clips")).map((c) => [c.id, c]));
+  for (const b of await list("batches")) {
+    if (!b.closed || b.winnerId) continue;
+    const members = b.clipIds.flatMap((id) => clips.get(id) ?? []);
+    // A clip removed from YouTube never gets a result, so stop waiting for it after a couple of extra days.
+    const waiting = members.some((c) => !c.youtube?.result && Date.now() - (c.youtube?.postedAt ?? 0) < (s.compareHours + 48) * HOUR);
+    if (waiting) continue;
+    const winner = pickWinner(members, s.compareHours);
+    if (winner) await update("batches", b.id, (x) => { x.winnerId = winner.id; x.tiktok = { state: "waiting" }; });
+  }
+}
+
+export async function postWinner(batchId: string, pressPost: boolean): Promise<void> {
+  await withLock("tiktok", async () => {
+    const batch = await get("batches", batchId);
+    if (!batch?.winnerId || batch.tiktok?.state === "posted") return;
+    const clip = await get("clips", batch.winnerId);
+    if (!clip) return;
+    const save = (t: Batch["tiktok"]) => update("batches", batchId, (b) => { b.tiktok = t; });
+    await save({ state: "posting" });
+    await updatePosting((x) => { x.lastTiktokAt = Date.now(); });
+    const result = await post(clip, clipFile(clip.id), pressPost);
+    await save({ ...result, at: Date.now() });
+  });
+}
+
+async function tick() {
+  await postNext();
+  await refreshStats();
+  await decideWinners();
+  const [s, p] = await Promise.all([getSettings(), getPosting()]);
+  // One TikTok a day at most, even if several batches finish together.
+  if (Date.now() - p.lastTiktokAt < DAY) return;
+  const ready = (await list("batches")).filter((b) => b.tiktok?.state === "waiting").pop();
+  if (ready && s.tiktokAuto) await postWinner(ready.id, true);
+}
+
+const shared = globalThis as typeof globalThis & { __clippingWorker?: boolean };
+
+/** Runs for as long as the app is open. */
+export async function startWorker() {
+  if (shared.__clippingWorker) return;
+  shared.__clippingWorker = true;
+  await recover();
+  for (const c of await list("clips")) if (c.youtube?.state === "uploading") {
+    await update("clips", c.id, (x) => { x.youtube = { state: "failed", error: "The app closed during this upload. Check your channel before retrying, in case it went up." }; });
+  }
+  for (const b of await list("batches")) if (b.tiktok?.state === "posting") {
+    await update("batches", b.id, (x) => { x.tiktok = { state: "needs-you", message: "The app closed while posting. Check TikTok before trying again." }; });
+  }
+  void kick();
+  let running = false;
+  const loop = async () => {
+    if (running) return;
+    running = true;
+    try { await tick(); } catch (err) { console.error("[clipping]", (err as Error).message); } finally { running = false; }
+  };
+  setInterval(loop, Number(process.env.CLIPPING_TICK_MS) || 60_000);
+  void loop();
+}

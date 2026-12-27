@@ -1,8 +1,6 @@
 /** @type {import('next').NextConfig} */
-const nextConfig = {
-  eslint: {
-    ignoreDuringBuilds: true,
-  },
+export default {
+  eslint: { ignoreDuringBuilds: true },
+  serverExternalPackages: ["playwright-core", "opentype.js"],
+  outputFileTracingRoot: import.meta.dirname,
 };
-
-export default nextConfig;

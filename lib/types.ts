@@ -1,88 +1,126 @@
-export interface VideoInfo {
+export interface Word { start: number; end: number; text: string }
+export interface Line { start: number; end: number; text: string }
+export interface Range { start: number; end: number }
+/** Fractions of the source frame, 0..1. */
+export interface Box { x: number; y: number; w: number; h: number }
+
+export interface Source {
+  url: string;
   title: string;
-  duration: number;
+  channel: string;
+  thumbnail?: string;
+  duration?: number;
+  views?: number;
+  createdAt?: string;
+  /** Set for Twitch VODs picked from the browser; unlocks the viewer-clip signal. */
+  twitchVideoId?: string;
+  twitchUserId?: string;
 }
 
-export interface TranscriptWord {
-  start: number;
-  text: string;
-}
+export interface Marker { at: number; views: number; title: string }
 
-export interface TranscriptSegment {
-  start: number;
-  end: number;
-  text: string;
-  /** Per-word start times within this segment, when available (Whisper, or YouTube's
-   * auto-caption inline tags) - a word's end is the next word's start, or the segment's
-   * own end for the last word. Used for word-by-word animated captions; segments
-   * without this (e.g. manually-uploaded captions with no per-word timing) fall back
-   * to a plain static caption line. */
-  words?: TranscriptWord[];
-}
-
-export interface HighlightClip {
-  title: string;
-  start: number;
-  end: number;
-  reason: string;
-  socialCaption: string;
-}
-
-export interface GeneratedClip extends HighlightClip {
-  url: string;
-}
-
-export type ReframeStyle = "blur" | "crop" | "gaming";
-
-export interface ProcessOptions {
-  url: string;
-  clipCount: number;
-  minClipSeconds: number;
-  maxClipSeconds: number;
-  vertical: boolean;
-  reframeStyle: ReframeStyle;
-  burnCaptions: boolean;
-  animatedCaptions: boolean;
-  reviewBeforeCutting: boolean;
-  /** Original VOD timestamps, in seconds. Omit end to review to the end. */
-  reviewStartSeconds?: number;
-  reviewEndSeconds?: number | null;
-}
-
-export type ProjectStatus = "queued" | "running" | "awaiting_transcription" | "reviewing" | "done" | "error";
-
-/** Fine-grained progress within the current pipeline stage (e.g. download percent, or
- * clip N of M) - separate from the plain-text log, which is a history rather than a
- * single "how far along is this" number. Cleared between stages, so it only ever
- * reflects what's actively happening right now. */
-export interface JobProgress {
-  label: string;
-  current: number;
-  total: number;
-}
-
-/**
- * Persisted, on-disk state for one job (data/projects/<jobId>.json). This is the
- * source of truth the frontend polls - it survives page reloads, network drops, and
- * dev-server restarts (the in-flight pipeline itself does not survive a server
- * restart, but everything it had already saved does, so a retry resumes instead of
- * starting over).
- */
-export interface ProjectState {
-  jobId: string;
-  url: string;
-  title: string | null;
-  options: ProcessOptions;
-  status: ProjectStatus;
+export interface Project {
+  id: string;
+  source: Source;
+  target: number;
+  /** Search the whole stream even when viewers have clipped plenty of it. */
+  deep?: boolean;
+  status: "queued" | "running" | "done" | "error";
+  stage: string;
+  progress: number | null;
+  error?: string;
   log: string[];
-  /** Fine-grained progress for whatever the pipeline is doing right now (see
-   * JobProgress) - null between stages, while queued/reviewing/done, or on error. */
-  progress: JobProgress | null;
-  /** Set when status is "reviewing" - the AI's proposed clips, editable before cutting. */
-  pendingHighlights: HighlightClip[] | null;
-  transcriptionDurationSeconds?: number;
-  clips: GeneratedClip[];
-  errorMessage: string | null;
-  createdAt: string;
-  updatedAt: string;
+  createdAt: number;
+  /** Interest curve across the whole stream, 0..1. */
+  heat?: number[];
+  viewerClips?: number;
 }
+
+export type Layout = "split" | "focus" | "fit";
+export interface Scores { hook: number; payoff: number; standalone: number; emotion: number; visual: number }
+
+/** Everything needed to render a clip again without asking the model. Times are seconds into the section file. */
+export interface EditPlan {
+  start: number;
+  end: number;
+  cuts: boolean;
+  layout: Layout;
+  facecam: Box | null;
+  focusX: number;
+  punchIns: number[];
+  emphasis: string[];
+  words: Word[];
+  credit: string;
+}
+
+export interface Stat { at: number; views: number; likes: number; watched: number | null }
+
+export interface Clip {
+  id: string;
+  projectId: string;
+  status: "rendering" | "ready" | "failed";
+  error?: string;
+  decision: "pending" | "approved" | "rejected";
+  sourceStart: number;
+  hook: string;
+  title: string;
+  description: string;
+  hashtags: string[];
+  reason: string;
+  scores: Scores;
+  score: number;
+  duration: number;
+  plan: EditPlan;
+  sectionFile: string;
+  version: number;
+  createdAt: number;
+  youtube?: {
+    state: "uploading" | "posted" | "failed";
+    videoId?: string;
+    postedAt?: number;
+    error?: string;
+    latest?: Stat;
+    /** Taken once, at the comparison age, so clips are judged like for like. */
+    result?: Stat & { score: number };
+  };
+}
+
+export interface Batch {
+  id: string;
+  number: number;
+  createdAt: number;
+  clipIds: string[];
+  closed: boolean;
+  winnerId?: string;
+  tiktok?: { state: "waiting" | "posting" | "posted" | "needs-you" | "failed"; message?: string; at?: number };
+}
+
+export interface Settings {
+  minScore: number;
+  autoApprove: boolean;
+  autoPost: boolean;
+  perDay: number;
+  rampUp: boolean;
+  postFrom: number;
+  postTo: number;
+  batchSize: number;
+  compareHours: number;
+  tiktokAuto: boolean;
+  accent: string;
+  showCredit: boolean;
+}
+
+export const DEFAULT_SETTINGS: Settings = {
+  minScore: 65,
+  autoApprove: false,
+  autoPost: false,
+  perDay: 50,
+  rampUp: true,
+  postFrom: 9,
+  postTo: 23,
+  batchSize: 50,
+  compareHours: 48,
+  tiktokAuto: false,
+  accent: "#FFD23F",
+  showCredit: true,
+};
