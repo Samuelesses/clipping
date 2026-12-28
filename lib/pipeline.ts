@@ -1,6 +1,7 @@
 import fs from "fs/promises";
 import path from "path";
 import { checkKey } from "./ai";
+import { lineUp } from "./copies";
 import { fetchCaptions } from "./captions";
 import { alreadyClipped, fromReactions, fromViewerClips, overlap, regionsFor, scout, type Candidate } from "./detect";
 import { editClip } from "./editor";
@@ -189,7 +190,18 @@ async function work(id: string) {
           await step("rendering");
           await render(clip.id);
           const after = await get("clips", clip.id);
-          if (after?.status === "ready") made++;
+          if (after?.status === "ready") {
+            made++;
+            const post = (await get("projects", id))?.post; // read again, in case it was called off
+            if (post) {
+              if (post.times > 1) await step("writing titles");
+              await lineUp(clip.id, post.times, post.mode).catch(async (err) => {
+                if (err instanceof FatalError) throw err;
+                await say(`${(err as Error).message} Posting ${label} once.`);
+                await lineUp(clip.id, 1, post.mode);
+              });
+            }
+          }
           else if (after) throw new Error(after.error);
         }
         await markSeen(i);

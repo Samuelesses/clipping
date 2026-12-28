@@ -146,6 +146,7 @@ function Stream({ project: p, every, all, send, open }: { project: Project; ever
           {busy && <progress max={1} value={p.status === "running" && p.progress !== null ? p.progress : p.status === "queued" ? 0 : undefined} />}
         </div>
       )}
+      {p.post && <p className="plan muted">Posting each clip {p.post.times === 1 ? "once" : `${p.post.times} times`}, {p.post.mode === "rush" ? "straight away" : "on your schedule"}. {every.filter((c) => c.projectId === p.id && c.youtube?.state === "posted").length} posted, {every.filter((c) => c.projectId === p.id && (c.rush || c.auto) && !c.youtube).length} waiting. <button className="link" onClick={() => send(`/api/projects/${p.id}`, { stopPosting: true })}>Stop posting</button></p>}
       {p.heat && p.status !== "error" && <More project={p} send={send} />}
       {log && <ol className="log">{p.log.map((l, i) => <li key={i}>{l}</li>)}</ol>}
       {shown.length > 0 && <ul className="clips">{shown.map((c) => <li key={c.id}><Tile clip={c} uploads={uploadsOf(c.id, every)} send={send} open={() => open(c.id)} /></li>)}</ul>}
@@ -235,7 +236,7 @@ function Upload({ clip: c, uploads, youtube, send, unsaved }: { clip: ClipView; 
   const [busy, setBusy] = useState(false);
   const n = Math.max(1, Math.min(50, Math.round(Number(times)) || 1));
   const done = uploads.filter((u) => u.youtube?.state === "posted").length;
-  const left = uploads.filter((u) => u.rush && (!u.youtube || u.youtube.state === "uploading")).length;
+  const left = uploads.filter((u) => (u.rush || u.auto) && (!u.youtube || u.youtube.state === "uploading")).length;
   const failed = uploads.filter((u) => u.youtube?.state === "failed").length;
   const upload = async () => { setBusy(true); await send(`/api/clips/${c.id}`, { action: "upload", times: n }); setBusy(false); };
   return (

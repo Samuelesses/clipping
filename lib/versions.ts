@@ -40,7 +40,7 @@ export function onlyNew(found: Version[], taken: { title: string; description: s
   return out;
 }
 
-export async function writeVersions(clip: Clip, count: number, used: Used[]): Promise<Version[]> {
+export async function writeVersions(clip: Clip, count: number, used: Used[], elsewhere: { title: string; description: string }[] = []): Promise<Version[]> {
   const words = clip.plan.words.filter((w) => w.end > clip.plan.start && w.start < clip.plan.end).map((w) => w.text).join(" ");
   const out: Version[] = [];
   for (let round = 0; round < 4 && out.length < count; round++) {
@@ -48,7 +48,7 @@ export async function writeVersions(clip: Clip, count: number, used: Used[]): Pr
     const want = Math.min(25, count - out.length);
     const res = await ask("editor", "versions", Versions, SYSTEM,
       `Streamer: ${clip.plan.credit || "unknown"}\nWhat happens: ${clip.reason}\nText on screen: ${clip.hook}\nWhat is said: ${words || "(nothing)"}\n\nAlready used, don't repeat or lightly reword:\n${taken.map((t) => `- "${t.title}" / ${t.description}${t.views === null ? "" : ` (${t.views} views)`}`).join("\n")}\n\nWrite ${want} new versions.`);
-    out.push(...onlyNew(res.versions, taken).slice(0, count - out.length));
+    out.push(...onlyNew(res.versions, [...taken, ...elsewhere]).slice(0, count - out.length));
   }
   if (out.length < count) throw new Error(`Only ${out.length} different titles came out for this clip, so nothing was uploaded. Try ${Math.max(1, out.length)} uploads instead.`);
   return out;

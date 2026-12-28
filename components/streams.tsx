@@ -7,6 +7,9 @@ interface Card { id: string; url: string; title: string; channel: string; avatar
 const LINK = /^https:\/\/(\S+\.)?(twitch\.tv\/(videos|\w+\/v)|youtube\.com|youtu\.be)\S*/i;
 const LANGUAGES = [["en", "English"], ["es", "Spanish"], ["pt", "Portuguese"], ["fr", "French"], ["de", "German"], ["", "Any language"]];
 
+interface Plan { clips: number; deep: boolean; post: "review" | "auto" | "rush"; times: number }
+const FIRST_PLAN: Plan = { clips: 5, deep: false, post: "review", times: 1 };
+
 export function Streams({ state, send, go }: { state: State; send: Send; go: (v: "clips" | "settings") => void }) {
   const [text, setText] = useState("");
   const [query, setQuery] = useState("");
@@ -16,8 +19,9 @@ export function Streams({ state, send, go }: { state: State; send: Send; go: (v:
   const [connect, setConnect] = useState(false);
   const [error, setError] = useState("");
   const [picked, setPicked] = useState<Map<string, Card>>(new Map());
-  const [target, setTarget] = useState(10);
-  const [deep, setDeep] = useState(false);
+  const [plan, setPlan] = useState<Plan>(FIRST_PLAN);
+  useEffect(() => { try { setPlan({ ...FIRST_PLAN, ...JSON.parse(localStorage.getItem("plan") ?? "{}") }); } catch { /* first visit */ } }, []);
+  const change = (part: Partial<Plan>) => setPlan((old) => { const next = { ...old, ...part }; try { localStorage.setItem("plan", JSON.stringify(next)); } catch { /* private window */ } return next; });
   const [starting, setStarting] = useState(false);
   const twitch = state.connected.twitch;
 
@@ -40,17 +44,20 @@ export function Streams({ state, send, go }: { state: State; send: Send; go: (v:
   const used = useMemo(() => new Set(state.projects.map((p) => p.source.twitchVideoId)), [state.projects]);
   const ready = state.connected.openai;
 
-  const start = async (sources: unknown[]) => {
+  const start = async () => {
     setStarting(true);
-    const ok = await send("/api/projects", { sources, target, deep });
+    const post = plan.post !== "review" && state.connected.youtube ? { times: plan.times, mode: plan.post } : undefined;
+    const sources = [...picked.values()].map((c) => (c.twitchVideoId ? { url: c.url, title: c.title, channel: c.channel, thumbnail: c.thumbnail, duration: c.duration, views: c.views, createdAt: c.createdAt, twitchVideoId: c.twitchVideoId, twitchUserId: c.twitchUserId } : { url: c.url }));
+    const ok = await send("/api/projects", { sources, target: plan.clips, deep: plan.deep, post });
     setStarting(false);
-    if (ok) { setPicked(new Map()); setText(""); go("clips"); }
+    if (ok) { setPicked(new Map()); go("clips"); }
   };
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const links = text.split(/\s+/).filter((l) => LINK.test(l));
-    if (links.length) void start(links.map((url) => ({ url })));
-    else setQuery(text.trim());
+    if (!links.length) return setQuery(text.trim());
+    setPicked((old) => new Map([...old, ...links.map((url) => [url, { id: url, url, title: url } as Card] as const)]));
+    setText("");
   };
   const isLink = LINK.test(text.trim());
   const toggle = (c: Card) => setPicked((old) => { const next = new Map(old); if (!next.delete(c.id)) next.set(c.id, c); return next; });
@@ -60,7 +67,7 @@ export function Streams({ state, send, go }: { state: State; send: Send; go: (v:
       <form className="finder" onSubmit={submit}>
         <Icon name="search" />
         <input value={text} onChange={(e) => { setText(e.target.value); if (!e.target.value) setQuery(""); }} placeholder="Search a streamer, or paste a link" aria-label="Search a streamer, or paste a Twitch or YouTube link" />
-        <button className="primary" disabled={isLink && (!ready || starting)}>{isLink ? "Clip this" : "Search"}</button>
+        <button className="primary" >{isLink ? "Add stream" : "Search"}</button>
       </form>
 
       {!ready && <p className="notice">Add an OpenAI key before you clip anything. <button className="link" onClick={() => go("settings")}>Open settings</button></p>}
@@ -101,15 +108,59 @@ export function Streams({ state, send, go }: { state: State; send: Send; go: (v:
         </ul>
       )}
 
-      {picked.size > 0 && (
-        <div className="dock">
-          <span><b>{picked.size}</b> selected</span>
-          <label>Up to <input type="number" min={1} max={50} value={target} onChange={(e) => setTarget(Math.max(1, Math.min(50, Number(e.target.value) || 1)))} /> clips from each</label>
-          <select value={deep ? "deep" : "quick"} onChange={(e) => setDeep(e.target.value === "deep")} aria-label="How to find moments"><option value="quick">Use popular viewer clips</option><option value="deep">Search the whole stream</option></select>
-          <button className="quiet" onClick={() => setPicked(new Map())}>Clear</button>
-          <button className="primary" disabled={!ready || starting} onClick={() => start([...picked.values()].map(({ url, title, channel, thumbnail, duration, views, createdAt, twitchVideoId, twitchUserId }) => ({ url, title, channel, thumbnail, duration, views, createdAt, twitchVideoId, twitchUserId })))}>Clip {picked.size === 1 ? "this stream" : "these streams"}</button>
-        </div>
-      )}
+      {picked.size > 0 && <Start count={picked.size} plan={plan} change={change} state={state} busy={starting} clear={() => setPicked(new Map())} start={start} />}
     </main>
+  );
+}
+
+/** Roughly how long the schedule needs, allowing for the build-up to the daily limit. */
+function daysFor(posts: number, state: State): number {
+  let left = posts, day = 0;
+  for (let limit = Math.max(1, state.posting.allowance); left > 0 && day < 365; day++) {
+    left -= limit;
+    if (state.settings.rampUp) limit = Math.min(state.settings.perDay, limit + 5);
+  }
+  return day;
+}
+
+function Count({ value, max, change, label }: { value: number; max: number; change: (n: number) => void; label: string }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const set = (n: number) => change(Math.max(1, Math.min(max, Math.round(n) || 1)));
+  return (
+    <span className="count" role="group" aria-label={label}>
+      <button type="button" onClick={() => set(value - 1)} disabled={value <= 1} aria-label="Fewer">−</button>
+      <input inputMode="numeric" value={text} aria-label={label} onChange={(e) => { setText(e.target.value); if (Number(e.target.value) >= 1) set(Number(e.target.value)); }} onBlur={() => setText(String(value))} />
+      <button type="button" onClick={() => set(value + 1)} disabled={value >= max} aria-label="More">+</button>
+    </span>
+  );
+}
+
+/** Everything about a run in one place: how many clips, how to find them, and what happens to them. */
+function Start({ count, plan, change, state, busy, clear, start }: { count: number; plan: Plan; change: (p: Partial<Plan>) => void; state: State; busy: boolean; clear: () => void; start: () => void }) {
+  const youtube = state.connected.youtube;
+  const post = youtube ? plan.post : "review";
+  const clips = count * plan.clips, posts = clips * plan.times;
+  const waiting = state.clips.filter((c) => c.decision === "approved" && c.status === "ready" && !c.youtube && (state.settings.autoPost || c.auto)).length;
+  const days = daysFor(posts + waiting, state);
+  return (
+    <section className="start" aria-label="Start clipping">
+      <div className="choices">
+        <div><span>Clips from each stream</span><Count value={plan.clips} max={50} change={(clips) => change({ clips })} label="Clips from each stream" /></div>
+        <div><span>Find them using</span><select value={plan.deep ? "deep" : "quick"} onChange={(e) => change({ deep: e.target.value === "deep" })} aria-label="Find them using"><option value="quick">Popular viewer clips</option><option value="deep">The whole stream</option></select></div>
+        <div><span>When they’re ready</span><div className="segments" role="group" aria-label="When they’re ready">
+          <button aria-pressed={post === "review"} onClick={() => change({ post: "review" })}>Let me review</button>
+          <button aria-pressed={post === "auto"} disabled={!youtube} onClick={() => change({ post: "auto" })}>Post on schedule</button>
+          <button aria-pressed={post === "rush"} disabled={!youtube} onClick={() => change({ post: "rush" })}>Post straight away</button>
+        </div></div>
+        {post !== "review" && <div><span>Post each clip</span><span className="group"><Count value={plan.times} max={50} change={(times) => change({ times })} label="Times to post each clip" />{plan.times === 1 ? "time" : "times"}</span></div>}
+      </div>
+      <div className="go">
+        <p><b>{count} stream{count === 1 ? "" : "s"}, up to {clips} clip{clips === 1 ? "" : "s"}{post !== "review" ? `, ${posts} public YouTube post${posts === 1 ? "" : "s"}` : ""}</b>
+          <span className="muted">{!youtube ? "Connect YouTube in Settings to post automatically." : post === "review" ? "Nothing is posted until you approve it." : post === "auto" ? `Takes about ${days} day${days === 1 ? "" : "s"} at your daily limit.` : posts > 15 ? "YouTube may stop you part way. The rest carry on the next day." : "Each one goes up as soon as it’s made."}</span></p>
+        <button className="quiet" onClick={clear}>Clear</button>
+        <button className="primary" disabled={!state.connected.openai || busy} onClick={start}>{busy ? "Starting" : post === "review" ? "Make clips" : "Make and post"}</button>
+      </div>
+    </section>
   );
 }

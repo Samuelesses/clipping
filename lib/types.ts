@@ -25,6 +25,8 @@ export interface Project {
   target: number;
   /** Search the whole stream even when viewers have clipped plenty of it. */
   deep?: boolean;
+  /** Chosen at the start: post every clip without review, this many times each. */
+  post?: { times: number; mode: "rush" | "auto" };
   status: "queued" | "running" | "done" | "error";
   stage: string;
   progress: number | null;
@@ -80,6 +82,8 @@ export interface Clip {
   copyOf?: string;
   /** Asked for by hand, so it goes up now instead of waiting for its slot. */
   rush?: boolean;
+  /** Cleared for the posting schedule when its stream was started, whatever the main switch says. */
+  auto?: boolean;
   tiktokTest?: { state: "running" | "needs-you" | "failed"; message: string };
   youtube?: {
     state: "uploading" | "posted" | "failed";

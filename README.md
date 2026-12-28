@@ -17,6 +17,8 @@ Open http://localhost:3000 and connect your accounts in Settings, where each one
 
 **Streams.** Recent VODs from big Twitch channels with their views, using Twitch's official API. Search any streamer, or paste a Twitch or YouTube link.
 
+Before you start, choose how many clips to make from each stream, whether to review them or post them automatically, and how many times to post each one. Automatic posts either follow your daily schedule or go up straight away. *Stop posting* on a stream takes back anything that hasn't gone up.
+
 **Finding moments.** There are two ways:
 
 - *Popular viewer clips* (default). Reads every clip viewers made of the stream, groups the ones showing the same moment, and ranks them by views and by how many people clipped it. The moment is then cut fresh from the VOD, so the build-up isn't lost.

@@ -33,7 +33,7 @@ export const poster = (c: ClipView) => `/api/clips/${c.id}/poster?v=${c.version}
 export const about = (c: ClipView) => (/^(Something happens around|Clipped by \d)/.test(c.reason) ? c.description : c.reason);
 export const viewsOf = (c: ClipView) => c.youtube?.result?.views ?? c.youtube?.latest?.views ?? 0;
 /** Every upload of one clip, repeats included. */
-export const uploadsOf = (id: string, clips: ClipView[]) => clips.filter((c) => (c.id === id || c.copyOf === id) && (c.youtube || c.rush));
+export const uploadsOf = (id: string, clips: ClipView[]) => clips.filter((c) => (c.id === id || c.copyOf === id) && (c.youtube || c.rush || c.auto));
 
 export function Switch({ on, change, children, note }: { on: boolean; change: (on: boolean) => void; children: React.ReactNode; note?: string }) {
   return <label className="switch"><span>{children}{note && <small>{note}</small>}</span><input type="checkbox" role="switch" checked={on} onChange={(e) => change(e.target.checked)} /></label>;

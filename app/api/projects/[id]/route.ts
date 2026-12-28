@@ -1,14 +1,16 @@
 import { z } from "zod";
 import { reply, type Ctx } from "@/lib/http";
 import { deleteProject, kick } from "@/lib/pipeline";
+import { stopPosts } from "@/lib/publisher";
 import { list, update } from "@/lib/store";
 
-const Body = z.object({ more: z.number().int().min(1).max(50).optional() });
+const Body = z.object({ more: z.number().int().min(1).max(50).optional(), stopPosting: z.boolean().optional() });
 
 export const POST = (req: Request, { params }: Ctx) => reply(async () => {
   const { id } = await params;
   const b = Body.safeParse(await req.json());
   if (!b.success) throw new Error("Pick a number of clips from 1 to 50.");
+  if (b.data.stopPosting) return stopPosts(id);
   const { more } = b.data;
   const made = more ? (await list("clips")).filter((c) => c.projectId === id && c.status === "ready" && !c.copyOf).length : 0;
   await update("projects", id, (p) => {

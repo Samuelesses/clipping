@@ -1,5 +1,5 @@
 import { reply } from "@/lib/http";
-import { postNext, refreshStats, stopRush } from "@/lib/publisher";
+import { postNext, refreshStats, stopPosts } from "@/lib/publisher";
 import { confirmLogin, openLogin as openYoutube } from "@/lib/studio";
 import { openLogin } from "@/lib/tiktok";
 
@@ -10,6 +10,6 @@ export const POST = (req: Request) => reply(async () => {
   else if (action === "tiktok-login") await openLogin();
   else if (action === "youtube-login") await openYoutube();
   else if (action === "youtube-check") await confirmLogin();
-  else if (action === "stop") await stopRush();
+  else if (action === "stop") await stopPosts();
   else throw new Error("Unknown action.");
 });

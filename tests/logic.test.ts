@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { postingOrder } from "../lib/copies";
 import { alreadyClipped, fromReactions, fromViewerClips, overlap, rank, regionsFor } from "../lib/detect";
 import { snap, validCam } from "../lib/editor";
 import { allowance, nextSlot, pickWinner } from "../lib/publisher";
@@ -138,4 +139,10 @@ test("repeat uploads never share a title or description", () => {
   const v = (title: string, description: string) => ({ title, description, hashtags: ["#a b", ""] });
   const out = onlyNew([v("One last spin!", "New"), v("Fresh", "Used."), v("Fresh", "Also new"), v("fresh?", "Third"), v("", "x")], [{ title: "one last spin", description: "used" }]);
   assert.deepEqual(out, [{ title: "Fresh", description: "Also new", hashtags: ["ab"] }]);
+});
+
+test("every clip gets its first post before any gets its second", () => {
+  const c = (id: string, score: number, copyOf?: string, postedAt?: number) => ({ id, score, copyOf, projectId: id[0], ...(postedAt ? { youtube: { state: "posted", postedAt } } : {}) }) as unknown as Clip;
+  const all = [c("a1", 90, undefined, 5), c("a2", 90, "a1"), c("b1", 70), c("b2", 70, "b1"), c("c1", 60)];
+  assert.deepEqual(postingOrder(all.filter((x) => !x.youtube), all).map((x) => x.id), ["b1", "b2", "c1", "a2"]);
 });

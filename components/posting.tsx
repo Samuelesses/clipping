@@ -8,6 +8,7 @@ export function Posting({ state, send, go }: { state: State; send: Send; go: (v:
   const act = async (name: string, path: string, body: unknown) => { setBusy(name); await send(path, body); setBusy(""); };
   const { settings: s, posting: p, connected } = state;
   const waiting = state.clips.filter((c) => c.decision === "approved" && c.status === "ready" && !c.youtube).sort((a, b) => b.score - a.score);
+  const cleared = waiting.filter((c) => s.autoPost || c.auto || c.rush).length;
   const failed = state.clips.filter((c) => c.youtube?.state === "failed");
   const uploading = state.clips.find((c) => c.youtube?.state === "uploading");
 
@@ -19,7 +20,7 @@ export function Posting({ state, send, go }: { state: State; send: Send; go: (v:
         <Switch on={s.autoPost} change={(autoPost) => send("/api/settings", { prefs: { autoPost } })}>Post automatically</Switch>
       </div>
       {p.paused && <p className="notice bad">{p.paused} Trying again at {when(p.next)}.</p>}
-      <Day state={state} waiting={waiting.length} />
+      <Day state={state} waiting={cleared} />
       <section className="queue">
         <div className="bar">
           <h2>{uploading ? "Uploading now" : waiting.length ? "Up next" : "Nothing waiting"}</h2>
@@ -27,7 +28,7 @@ export function Posting({ state, send, go }: { state: State; send: Send; go: (v:
         </div>
         {uploading || waiting.length ? (
           <ol className="lineup">
-            {[...(uploading ? [uploading] : []), ...waiting.slice(0, 14)].map((c, i) => <li key={c.id} className={c === uploading ? "going" : ""}><img src={poster(c)} alt="" loading="lazy" /><h3>{c.title}</h3><p className="muted">{c === uploading ? "Uploading" : i === (uploading ? 1 : 0) && s.autoPost && !c.rush ? `Goes at ${when(p.next)}` : `Scored ${c.score}`}</p></li>)}
+            {[...(uploading ? [uploading] : []), ...waiting.slice(0, 14)].map((c, i) => <li key={c.id} className={c === uploading ? "going" : ""}><img src={poster(c)} alt="" loading="lazy" /><h3>{c.title}</h3><p className="muted">{c === uploading ? "Uploading" : i === (uploading ? 1 : 0) && (s.autoPost || c.auto) && !c.rush ? `Goes at ${when(p.next)}` : `Scored ${c.score}`}</p></li>)}
             {waiting.length > 14 && <li className="rest">{waiting.length - 14} more</li>}
           </ol>
         ) : <p className="muted">Approve some clips and they’ll line up here.</p>}
@@ -45,7 +46,7 @@ function Day({ state, waiting }: { state: State; waiting: number }) {
   const today = (t: number) => new Date(t).toDateString() === new Date().toDateString();
   const sent = state.clips.filter((c) => c.youtube?.postedAt && today(c.youtube.postedAt));
   const open = s.postTo > s.postFrom ? [[s.postFrom, s.postTo]] : [[0, s.postTo], [s.postFrom, 24]];
-  const next = s.autoPost && waiting > 0;
+  const next = waiting > 0;
   return (
     <section className="day">
       <p><strong>{p.today}</strong> posted in the last 24 hours. {next ? `Next one at ${when(p.next)}, up to ${p.allowance} a day.` : s.autoPost ? `Up to ${p.allowance} a day go out automatically.` : "Automatic posting is off."}</p>

@@ -5,7 +5,7 @@ import { clipFile, posterFile, remove, get, getPosting, getSecrets, getSettings,
 import { post } from "./tiktok";
 import type { Batch, Clip, Settings, Stat } from "./types";
 import { publicStats, uploadInWindow } from "./studio";
-import { writeVersions } from "./versions";
+import { lineUp, postingOrder } from "./copies";
 import { stats, upload, UploadError } from "./youtube";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -63,17 +63,14 @@ export function pickWinner(clips: Clip[], compareHours: number): Clip | null {
 export async function postNext(mode: "auto" | "now" | "rush" = "auto"): Promise<boolean> {
   return withLock("youtube-upload", async () => {
     const [s, p, secrets] = await Promise.all([getSettings(), getPosting(), getSecrets()]);
-    if (!(secrets.youtube || secrets.youtubeWindow) || (mode === "auto" && !s.autoPost)) return false;
+    if (!(secrets.youtube || secrets.youtubeWindow) ) return false;
     if (mode === "rush" && p.pausedUntil > Date.now()) return false; // YouTube said wait
     const clips = await list("clips");
     const posted = clips.flatMap((c) => (c.youtube?.postedAt ? [c.youtube.postedAt] : []));
     if (mode === "auto" && nextSlot(s, p, posted, Date.now()) > Date.now()) return false;
-    const waiting = clips.filter((c) => c.decision === "approved" && c.status === "ready" && !c.youtube && (mode !== "rush" || c.rush) && existsSync(clipFile(c.id)));
+    const waiting = clips.filter((c) => c.decision === "approved" && c.status === "ready" && !c.youtube && (mode === "now" || (mode === "rush" ? c.rush : s.autoPost || c.auto)) && existsSync(clipFile(c.id)));
     if (!waiting.length) return false;
-    // Best first, but not the same stream twice in a row when there is a choice.
-    const lastPosted = clips.filter((c) => c.youtube?.postedAt).sort((a, b) => b.youtube!.postedAt! - a.youtube!.postedAt!)[0];
-    waiting.sort((a, b) => b.score - a.score);
-    const clip = waiting.find((c) => c.projectId !== lastPosted?.projectId) ?? waiting[0];
+    const [clip] = postingOrder(waiting, clips);
 
     await update("clips", clip.id, (c) => { c.youtube = { state: "uploading" }; });
     try {
@@ -105,45 +102,27 @@ export async function postNext(mode: "auto" | "now" | "rush" = "auto"): Promise<
   });
 }
 
-/**
- * Queues a clip to go up several times, straight away. Every upload gets its own title,
- * description and hashtags, so each one is a real test of what makes people watch.
- */
+/** Uploads a clip several times, starting now. */
 export async function uploadTimes(id: string, times: number): Promise<void> {
   const secrets = await getSecrets();
   if (!secrets.youtube && !secrets.youtubeWindow) throw new Error("Connect YouTube in Settings first.");
-  await withLock(`versions/${id}`, async () => {
-    const clip = await get("clips", id);
-    if (!clip || clip.status !== "ready" || !existsSync(clipFile(id))) throw new Error("That clip isn't ready to upload.");
-    const family = (await list("clips")).filter((c) => c.id === id || c.copyOf === id);
-    const first = !clip.youtube && !clip.rush;
-    const copies = first ? times - 1 : times;
-    // Written before anything is queued, so a problem here never leaves half the uploads behind.
-    const versions = copies ? await writeVersions(clip, copies, family.map((c) => ({ title: c.title, description: c.description, views: c.youtube?.latest?.views ?? null }))) : [];
-    if (first) await update("clips", id, (c) => { c.decision = "approved"; c.rush = true; });
-    for (const [i, v] of versions.entries()) {
-      const copy: Clip = { ...clip, ...v, id: newId(), copyOf: id, decision: "approved", rush: true, createdAt: Date.now() + i };
-      delete copy.youtube;
-      delete copy.tiktokTest;
-      for (const [from, to] of [[clipFile(id), clipFile(copy.id)], [posterFile(id), posterFile(copy.id)]]) await fs.link(from, to).catch(() => fs.copyFile(from, to));
-      await put("clips", copy);
-    }
-  });
+  await lineUp(id, times, "rush");
 }
 
 export async function runRush(): Promise<void> {
   while (await postNext("rush"));
 }
 
-/** Drops any repeat uploads that haven't started. */
-export async function stopRush(): Promise<void> {
+/** Takes back posts that haven't started: only the ones asked for by hand, or everything from one stream. */
+export async function stopPosts(projectId?: string): Promise<void> {
+  if (projectId) await update("projects", projectId, (p) => { delete p.post; });
   await withLock("youtube-upload", async () => {
     for (const c of await list("clips")) {
-      if (!c.rush || c.youtube) continue;
+      if (c.youtube || !(projectId ? c.projectId === projectId && (c.rush || c.auto) : c.rush)) continue;
       if (c.copyOf) {
         await remove("clips", c.id);
         await Promise.all([clipFile(c.id), posterFile(c.id)].map((f) => fs.rm(f, { force: true })));
-      } else await update("clips", c.id, (x) => { x.rush = false; });
+      } else await update("clips", c.id, (x) => { x.rush = x.auto = false; if (projectId) x.decision = "pending"; });
     }
   });
 }
