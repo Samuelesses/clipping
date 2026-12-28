@@ -1,49 +1,136 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Project } from "@/lib/types";
-import { clock, compact, Heat, length, type ClipView, type Send, type State } from "./shared";
+import { Icon } from "./icons";
+import { about, clock, compact, Heat, length, poster, uploadsOf, video, viewsOf, type ClipView, type Send, type State } from "./shared";
 
-/** Every upload of one clip, repeats included. */
-const uploadsOf = (id: string, clips: ClipView[]) => clips.filter((c) => (c.id === id || c.copyOf === id) && (c.youtube || c.rush));
+const SCORES = [["hook", "Hook"], ["payoff", "Payoff"], ["emotion", "Reaction"], ["standalone", "Makes sense alone"], ["visual", "Picture"]] as const;
 
-export function Clips({ state: full, send, go }: { state: State; send: Send; go: (v: "streams") => void }) {
-  const state = { ...full, clips: full.clips.filter((c) => !c.copyOf) };
+function Scores({ clip: c }: { clip: ClipView }) {
+  return <dl className="scores">{SCORES.map(([k, l]) => <div key={k}><dt>{l}</dt><dd><span style={{ width: `${c.scores[k] * 10}%` }} /></dd><b>{Math.round(c.scores[k])}</b></div>)}</dl>;
+}
+
+export function Clips({ state: full, send, go }: { state: State; send: Send; go: (v: "streams" | "posting") => void }) {
+  const clips = full.clips.filter((c) => !c.copyOf);
+  const queue = clips.filter((c) => c.decision === "pending" && c.status === "ready").sort((a, b) => b.score - a.score);
   const [open, setOpen] = useState<string | null>(null);
-  const [filter, setFilter] = useState<"pending" | "approved" | "all">("pending");
-  const current = state.clips.find((c) => c.id === open);
-  const count = (d: string) => state.clips.filter((c) => c.decision === d).length;
+  const [tab, setTab] = useState<"review" | "all">(queue.length ? "review" : "all");
+  const current = clips.find((c) => c.id === open);
 
-  if (!state.projects.length && !state.clips.length) {
-    return <main className="page"><div className="empty"><h2>No clips yet</h2><p>Pick a stream and the best moments will show up here.</p><button className="primary" onClick={() => go("streams")}>Find a stream</button></div></main>;
+  if (!full.projects.length && !clips.length) {
+    return <main className="page"><div className="empty"><h1>No clips yet</h1><p>Pick a stream and its best moments will show up here.</p><button className="primary" onClick={() => go("streams")}>Find a stream</button></div></main>;
   }
   return (
     <main className="page">
       <div className="bar">
-        <h1>Clips</h1>
+        <h1>{tab === "review" ? "Review" : "All clips"}</h1>
         <div className="segments" role="group" aria-label="Show">
-          <button aria-pressed={filter === "pending"} onClick={() => setFilter("pending")}>To review {count("pending")}</button>
-          <button aria-pressed={filter === "approved"} onClick={() => setFilter("approved")}>Approved {count("approved")}</button>
-          <button aria-pressed={filter === "all"} onClick={() => setFilter("all")}>All</button>
+          <button aria-pressed={tab === "review"} onClick={() => setTab("review")}>Review {queue.length > 0 && <i>{queue.length}</i>}</button>
+          <button aria-pressed={tab === "all"} onClick={() => setTab("all")}>All clips</button>
         </div>
       </div>
-      {state.projects.map((p) => <Stream key={p.id} project={p} every={full.clips} all={state.clips.filter((c) => c.projectId === p.id)} filter={filter} send={send} open={setOpen} />)}
-      {current && <Editor key={current.id} clip={current} uploads={uploadsOf(current.id, full.clips)} youtube={state.connected.youtube} send={send} close={() => setOpen(null)} />}
+      {tab === "review"
+        ? <Review queue={queue} state={full} send={send} edit={setOpen} blocked={Boolean(open)} all={() => setTab("all")} go={go} />
+        : full.projects.map((p) => <Stream key={p.id} project={p} every={full.clips} all={clips.filter((c) => c.projectId === p.id)} send={send} open={setOpen} />)}
+      {current && <Editor key={current.id} clip={current} uploads={uploadsOf(current.id, full.clips)} youtube={full.connected.youtube} send={send} close={() => setOpen(null)} />}
     </main>
   );
 }
 
-function Stream({ project: p, every, all, filter, send, open }: { project: Project; every: ClipView[]; all: ClipView[]; filter: string; send: Send; open: (id: string) => void }) {
+/** One clip at a time, as big as it fits, with the decision on two keys. */
+function Review({ queue, state, send, edit, blocked, all, go }: { queue: ClipView[]; state: State; send: Send; edit: (id: string) => void; blocked: boolean; all: () => void; go: (v: "posting") => void }) {
+  const [at, setAt] = useState<string | null>(null);
+  const [undo, setUndo] = useState<{ id: string; title: string; did: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const c = queue.find((x) => x.id === at) ?? queue[0];
+  const index = c ? queue.indexOf(c) : -1;
+
+  const decide = useCallback(async (decision: "approved" | "rejected") => {
+    if (!c || busy) return;
+    setBusy(true);
+    const next = queue[index + 1] ?? queue[index - 1];
+    if (await send(`/api/clips/${c.id}`, { decision }, "PATCH")) {
+      setAt(next?.id ?? null);
+      setUndo({ id: c.id, title: c.title, did: decision === "approved" ? "Approved" : "Rejected" });
+    }
+    setBusy(false);
+  }, [c, busy, queue, index, send]);
+  const takeBack = useCallback(async () => {
+    if (!undo) return;
+    if (await send(`/api/clips/${undo.id}`, { decision: "pending" }, "PATCH")) { setAt(undo.id); setUndo(null); }
+  }, [undo, send]);
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (blocked || e.metaKey || e.ctrlKey || e.altKey || (e.target as HTMLElement).closest("input, textarea, select, dialog")) return;
+      const k = e.key.toLowerCase();
+      if (k === "a") void decide("approved");
+      else if (k === "r") void decide("rejected");
+      else if (k === "u") void takeBack();
+      else if (k === "e" && c) edit(c.id);
+      else if ((k === "arrowdown" || k === "arrowright") && queue[index + 1]) setAt(queue[index + 1].id);
+      else if ((k === "arrowup" || k === "arrowleft") && queue[index - 1]) setAt(queue[index - 1].id);
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [blocked, decide, takeBack, edit, c, queue, index]);
+
+  const last = undo && <p className="undo"><span>{undo.did} “{undo.title}”</span><button className="quiet" onClick={takeBack}><Icon name="undo" />Undo<kbd>U</kbd></button></p>;
+  if (!c) {
+    const busyStream = state.projects.some((p) => p.status === "running" || p.status === "queued");
+    return <div className="empty"><h2>All reviewed</h2><p>{busyStream ? "More clips are on the way. They’ll appear here as they finish." : "Make more from a stream you’ve already searched, or pick a new one."}</p><div className="group"><button className="primary" onClick={all}>Make more clips</button><button onClick={() => go("posting")}>Go to posting</button></div>{last}</div>;
+  }
+  const from = state.projects.find((p) => p.id === c.projectId)?.source;
+  return (
+    <div className="review">
+      <div className="phone"><Player key={`${c.id}-${c.version}`} clip={c} paused={blocked} /></div>
+      <div className="verdict">
+        <p className="origin">{from ? <><b>{from.channel}</b> at {clock(c.sourceStart)}</> : clock(c.sourceStart)}</p>
+        <h2>{c.title}</h2>
+        <p className="why">{about(c)}</p>
+        <div className="total"><strong>{c.score}</strong><Scores clip={c} /></div>
+        <div className="decide">
+          <button className="yes" disabled={busy} onClick={() => decide("approved")}><Icon name="check" />Approve<kbd>A</kbd></button>
+          <button className="no" disabled={busy} onClick={() => decide("rejected")}><Icon name="cross" />Reject<kbd>R</kbd></button>
+          <button className="quiet" onClick={() => edit(c.id)}><Icon name="edit" />Edit or upload<kbd>E</kbd></button>
+        </div>
+        {last}
+      </div>
+      <ol className="reel" aria-label="Waiting for review">
+        {queue.map((x) => <li key={x.id}><button aria-current={x.id === c.id} onClick={() => setAt(x.id)} aria-label={x.title}><img src={poster(x)} alt="" loading="lazy" /><b>{x.score}</b></button></li>)}
+      </ol>
+    </div>
+  );
+}
+
+function Player({ clip: c, paused }: { clip: ClipView; paused: boolean }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    if (paused) return v.pause();
+    // Browsers only allow sound after a click on the page. Until then, play it muted.
+    v.play().catch(() => { v.muted = true; v.play().catch(() => {}); });
+  }, [paused]);
+  return <video ref={ref} src={video(c)} poster={poster(c)} controls loop playsInline />;
+}
+
+function Stream({ project: p, every, all, send, open }: { project: Project; every: ClipView[]; all: ClipView[]; send: Send; open: (id: string) => void }) {
   const [log, setLog] = useState(false);
   const [sure, setSure] = useState(false);
-  const shown = all.filter((c) => filter === "all" || c.decision === filter).sort((a, b) => b.score - a.score);
+  const order = { approved: 0, pending: 0, rejected: 1 };
+  const shown = [...all].sort((a, b) => order[a.decision] - order[b.decision] || b.score - a.score);
   const pending = all.filter((c) => c.decision === "pending" && c.status === "ready");
   const busy = p.status === "running" || p.status === "queued";
   return (
     <section className="source">
       <header>
-        <div>
+        {p.source.thumbnail && <img className="still" src={p.source.thumbnail} alt="" />}
+        <div className="about">
           <h2>{p.source.title || p.source.url}</h2>
-          <p className="muted">{p.source.channel}{p.source.duration ? `, ${length(p.source.duration)}` : ""}{p.viewerClips ? `, clipped ${compact(p.viewerClips)} times by viewers` : ""}</p>
+          <p className="muted"><b>{p.source.channel}</b>{p.source.duration ? `, ${length(p.source.duration)}` : ""}{p.viewerClips ? `, clipped ${compact(p.viewerClips)} times by viewers` : ""}</p>
         </div>
         <div className="group">
           {pending.length > 1 && <button onClick={() => Promise.all(pending.map((c) => send(`/api/clips/${c.id}`, { decision: "approved" }, "PATCH")))}>Approve all {pending.length}</button>}
@@ -82,28 +169,29 @@ function More({ project: p, send }: { project: Project; send: Send }) {
 }
 
 function Tile({ clip: c, uploads, send, open }: { clip: ClipView; uploads: ClipView[]; send: Send; open: () => void }) {
-  const video = useRef<HTMLVideoElement>(null);
+  const ref = useRef<HTMLVideoElement>(null);
   const ready = c.status === "ready";
+  const posted = uploads.filter((u) => u.youtube?.state === "posted");
+  const set = (decision: string) => send(`/api/clips/${c.id}`, { decision: c.decision === decision ? "pending" : decision }, "PATCH");
   return (
     <article className={`tile ${c.decision}`}>
-      <button className="screen" onClick={open} aria-label={`Open “${c.hook}”`} onMouseEnter={() => void video.current?.play().catch(() => {})} onMouseLeave={() => { if (video.current) { video.current.pause(); video.current.currentTime = 0; } }}>
-        {ready ? <video ref={video} src={`/api/clips/${c.id}/video?v=${c.version}`} poster={`/api/clips/${c.id}/poster?v=${c.version}`} muted loop playsInline preload="none" /> : <span className="wait">{c.status === "rendering" ? "Rendering" : "Didn’t render"}</span>}
+      <button className="screen" onClick={open} aria-label={`Open “${c.title}”`} onMouseEnter={() => void ref.current?.play().catch(() => {})} onMouseLeave={() => { if (ref.current) { ref.current.pause(); ref.current.currentTime = 0; } }}>
+        {ready ? <video ref={ref} src={video(c)} poster={poster(c)} muted loop playsInline preload="none" /> : <span className="wait">{c.status === "rendering" ? "Rendering" : "Didn’t render"}</span>}
         <span className="score" title="Score out of 100">{c.score}</span>
         {ready && <span className="len">{clock(c.duration)}</span>}
       </button>
       <h3>{c.title}</h3>
-      {c.youtube?.state === "posted" ? <p className="muted">On YouTube{uploads.length > 1 ? ` ${uploads.filter((u) => u.youtube?.state === "posted").length} times` : ""}{uploads.some((u) => u.youtube?.latest) ? `, ${compact(uploads.reduce((n, u) => n + (u.youtube?.latest?.views ?? 0), 0))} views` : ""}</p> : (
+      {posted.length ? <p className="sent"><b>{compact(posted.reduce((n, u) => n + viewsOf(u), 0))}</b> views{posted.length > 1 ? ` from ${posted.length} uploads` : ""}</p> : (
         <div className="choose">
-          <button aria-pressed={c.decision === "approved"} disabled={!ready} onClick={() => send(`/api/clips/${c.id}`, { decision: c.decision === "approved" ? "pending" : "approved" }, "PATCH")}>{c.decision === "approved" ? "Approved" : "Approve"}</button>
-          <button className="quiet" aria-pressed={c.decision === "rejected"} onClick={() => send(`/api/clips/${c.id}`, { decision: c.decision === "rejected" ? "pending" : "rejected" }, "PATCH")}>{c.decision === "rejected" ? "Rejected" : "Reject"}</button>
+          <button className="yes" aria-pressed={c.decision === "approved"} disabled={!ready} onClick={() => set("approved")}><Icon name="check" />{c.decision === "approved" ? "Approved" : "Approve"}</button>
+          <button className="no" aria-pressed={c.decision === "rejected"} onClick={() => set("rejected")} aria-label={c.decision === "rejected" ? "Rejected, undo" : "Reject"} title="Reject"><Icon name="cross" /></button>
         </div>
       )}
     </article>
   );
 }
 
-const SCORES = [["hook", "Hook"], ["payoff", "Payoff"], ["emotion", "Reaction"], ["standalone", "Makes sense alone"], ["visual", "Picture"]] as const;
-const LAYOUTS = [["split", "Camera on top"], ["focus", "Fill the screen"], ["fit", "Show the full width"]] as const;
+const LAYOUTS = [["split", "Camera on top"], ["focus", "Fill screen"], ["fit", "Full width"]] as const;
 
 function Editor({ clip: c, uploads, youtube, send, close }: { clip: ClipView; uploads: ClipView[]; youtube: string | null; send: Send; close: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -116,16 +204,16 @@ function Editor({ clip: c, uploads, youtube, send, close }: { clip: ClipView; up
   return (
     <dialog ref={dialog} className="editor" onClose={close} onClick={(e) => e.target === dialog.current && dialog.current?.close()}>
       <div className="inner">
-        <div className="player">{c.status === "ready" ? <video src={`/api/clips/${c.id}/video?v=${c.version}`} controls autoPlay loop playsInline /> : <span className="wait">{c.status === "rendering" ? "Rendering" : c.error}</span>}</div>
+        <div className="player">{c.status === "ready" ? <video key={c.version} src={video(c)} poster={poster(c)} controls autoPlay loop playsInline /> : <span className="wait">{c.status === "rendering" ? "Rendering" : c.error}</span>}</div>
         <form onSubmit={async (e) => { e.preventDefault(); await send(`/api/clips/${c.id}`, { ...f, render: redraw || c.status === "failed" }, "PATCH"); }}>
-          <div className="bar"><h2>Edit clip</h2><button type="button" className="quiet" onClick={() => dialog.current?.close()}>Close</button></div>
-          <p className="muted">{c.reason}</p>
-          <dl className="scores">{SCORES.map(([k, l]) => <div key={k}><dt>{l}</dt><dd><meter min={0} max={10} value={c.scores[k]} />{c.scores[k]}</dd></div>)}</dl>
+          <div className="bar"><h2>Edit clip</h2><button type="button" className="quiet" onClick={() => dialog.current?.close()}><Icon name="cross" />Close</button></div>
+          <p className="muted">{about(c)}</p>
+          <Scores clip={c} />
           <fieldset disabled={posted}>
             <label>Hook on screen<input value={f.hook} maxLength={90} onChange={(e) => set({ ...f, hook: e.target.value })} /></label>
             <label>YouTube title<input value={f.title} maxLength={95} required onChange={(e) => set({ ...f, title: e.target.value })} /></label>
             <label>Description<textarea rows={2} value={f.description} onChange={(e) => set({ ...f, description: e.target.value })} /></label>
-            <label>Layout<select value={f.layout} onChange={(e) => set({ ...f, layout: e.target.value as typeof f.layout })}>{LAYOUTS.map(([v, l]) => <option key={v} value={v} disabled={v === "split" && !c.plan.hasCam}>{l}</option>)}</select></label>
+            <div className="layouts" role="group" aria-label="Layout">{LAYOUTS.map(([v, l]) => <button type="button" key={v} aria-pressed={f.layout === v} disabled={v === "split" && !c.plan.hasCam} title={v === "split" && !c.plan.hasCam ? "No camera was found in this clip" : undefined} onClick={() => set({ ...f, layout: v })}><span className={`frame ${v}`}><i /><i /></span>{l}</button>)}</div>
             <div className="trim">
               {(["start", "end"] as const).map((k) => <div key={k}><span>{k === "start" ? "Starts" : "Ends"}</span><button type="button" onClick={() => nudge(k, -0.5)}>½s earlier</button><button type="button" onClick={() => nudge(k, 0.5)}>½s later</button><output>{f[k] === c.plan[k] ? "" : `${f[k] > c.plan[k] ? "+" : "−"}${Math.abs(f[k] - c.plan[k]).toFixed(1)}s`}</output></div>)}
             </div>
@@ -152,10 +240,10 @@ function Upload({ clip: c, uploads, youtube, send, unsaved }: { clip: ClipView; 
   const upload = async () => { setBusy(true); await send(`/api/clips/${c.id}`, { action: "upload", times: n }); setBusy(false); };
   return (
     <section className="upload">
-      <h3>Upload now</h3>
+      <h3>Upload to YouTube now</h3>
       <div className="group">
         <label>Upload <input type="number" min={1} max={50} value={times} onChange={(e) => setTimes(e.target.value)} onBlur={() => setTimes(String(n))} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }} /> {n === 1 ? "time" : "times"}</label>
-        <button type="button" className="primary" disabled={!youtube || busy || unsaved || left > 0} onClick={upload}>{n === 1 ? "Upload to YouTube" : `Upload ${n} times to YouTube`}</button>
+        <button type="button" className="primary" disabled={!youtube || busy || unsaved || left > 0} onClick={upload}>{busy ? (n > 1 || done ? "Writing titles" : "Starting") : n === 1 ? "Upload to YouTube" : `Upload ${n} times to YouTube`}</button>
         <button type="button" disabled={unsaved || c.tiktokTest?.state === "running"} onClick={() => send(`/api/clips/${c.id}`, { action: "tiktok-test" })}>Test TikTok</button>
       </div>
       <p className="muted" aria-live="polite">
@@ -163,6 +251,8 @@ function Upload({ clip: c, uploads, youtube, send, unsaved }: { clip: ClipView; 
         {failed > 0 && ` ${failed} failed, see Posting.`}
         {left > 0 && <> <button type="button" className="link" onClick={() => send("/api/posting", { action: "stop" })}>Stop</button></>}
       </p>
+      {n + done > 1 && <p className="muted">Each upload gets its own title, description and hashtags.</p>}
+      {uploads.length > 1 && <ol className="versions">{[...uploads].sort((a, b) => viewsOf(b) - viewsOf(a)).map((u) => <li key={u.id}><span title={u.description}>{u.youtube?.videoId ? <a href={`https://www.youtube.com/shorts/${u.youtube.videoId}`} target="_blank" rel="noreferrer">{u.title}</a> : u.title}</span><b>{u.youtube?.state === "posted" ? compact(viewsOf(u)) : u.youtube?.state === "failed" ? "Failed" : u.youtube ? "Uploading" : "Waiting"}</b></li>)}</ol>}
       {c.tiktokTest && <p className="notice">{c.tiktokTest.message}</p>}
     </section>
   );

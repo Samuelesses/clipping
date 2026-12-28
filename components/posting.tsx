@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import type { Batch } from "@/lib/types";
-import { ago, compact, when, type Send, type State } from "./shared";
+import { ago, compact, poster, Switch, viewsOf, when, type ClipView, type Send, type State } from "./shared";
 
 export function Posting({ state, send, go }: { state: State; send: Send; go: (v: "settings" | "clips") => void }) {
   const [busy, setBusy] = useState("");
@@ -16,19 +16,21 @@ export function Posting({ state, send, go }: { state: State; send: Send; go: (v:
     <main className="page">
       <div className="bar">
         <h1>Posting</h1>
-        <label className="switch"><input type="checkbox" checked={s.autoPost} onChange={(e) => send("/api/settings", { prefs: { autoPost: e.target.checked } })} />Post approved clips automatically</label>
+        <Switch on={s.autoPost} change={(autoPost) => send("/api/settings", { prefs: { autoPost } })}>Post automatically</Switch>
       </div>
       {p.paused && <p className="notice bad">{p.paused} Trying again at {when(p.next)}.</p>}
+      <Day state={state} waiting={waiting.length} />
       <section className="queue">
-        <div className="next">
-          <h2>{uploading ? "Uploading" : waiting.length ? "Up next" : "Nothing waiting"}</h2>
-          <p>{uploading ? uploading.title : waiting.length ? waiting[0].title : "Approve some clips and they’ll line up here."}</p>
-          <p className="muted">{p.today} of {p.allowance} posted in the last 24 hours. {waiting.length > 0 && (s.autoPost ? `Next one goes at ${when(p.next)}.` : "Automatic posting is off.")}</p>
-          <div className="group">
-            {waiting.length > 0 ? <button disabled={Boolean(busy || uploading)} onClick={() => act("post", "/api/posting", { action: "post-now" })}>{busy === "post" ? "Posting" : "Post one now"}</button> : <button onClick={() => go("clips")}>Review clips</button>}
-          </div>
+        <div className="bar">
+          <h2>{uploading ? "Uploading now" : waiting.length ? "Up next" : "Nothing waiting"}</h2>
+          {waiting.length > 0 ? <button className="primary" disabled={Boolean(busy || uploading)} onClick={() => act("post", "/api/posting", { action: "post-now" })}>{busy === "post" || uploading ? "Posting" : "Post one now"}</button> : !uploading && <button className="primary" onClick={() => go("clips")}>Review clips</button>}
         </div>
-        {waiting.length > 1 && <ol>{waiting.slice(1, 9).map((c) => <li key={c.id}><img src={`/api/clips/${c.id}/poster?v=${c.version}`} alt="" /><span>{c.title}</span><b>{c.score}</b></li>)}{waiting.length > 9 && <li className="muted">and {waiting.length - 9} more</li>}</ol>}
+        {uploading || waiting.length ? (
+          <ol className="lineup">
+            {[...(uploading ? [uploading] : []), ...waiting.slice(0, 14)].map((c, i) => <li key={c.id} className={c === uploading ? "going" : ""}><img src={poster(c)} alt="" loading="lazy" /><h3>{c.title}</h3><p className="muted">{c === uploading ? "Uploading" : i === (uploading ? 1 : 0) && s.autoPost && !c.rush ? `Goes at ${when(p.next)}` : `Scored ${c.score}`}</p></li>)}
+            {waiting.length > 14 && <li className="rest">{waiting.length - 14} more</li>}
+          </ol>
+        ) : <p className="muted">Approve some clips and they’ll line up here.</p>}
       </section>
       {failed.map((c) => <p className="notice bad" key={c.id}><b>{c.title}</b> {c.youtube!.error} <button className="link" onClick={() => send(`/api/clips/${c.id}`, { retryUpload: true }, "PATCH")}>Put back in the queue</button></p>)}
       {state.batches.map((b) => <Board key={b.id} batch={b} state={state} act={act} busy={busy} />)}
@@ -36,10 +38,33 @@ export function Posting({ state, send, go }: { state: State; send: Send; go: (v:
   );
 }
 
+/** Today, midnight to midnight: when posts are allowed, what went out, and what is next. */
+function Day({ state, waiting }: { state: State; waiting: number }) {
+  const { settings: s, posting: p } = state;
+  const at = (t: number) => { const d = new Date(t); return ((d.getHours() * 60 + d.getMinutes()) / 1440) * 100; };
+  const today = (t: number) => new Date(t).toDateString() === new Date().toDateString();
+  const sent = state.clips.filter((c) => c.youtube?.postedAt && today(c.youtube.postedAt));
+  const open = s.postTo > s.postFrom ? [[s.postFrom, s.postTo]] : [[0, s.postTo], [s.postFrom, 24]];
+  const next = s.autoPost && waiting > 0;
+  return (
+    <section className="day">
+      <p><strong>{p.today}</strong> posted in the last 24 hours. {next ? `Next one at ${when(p.next)}, up to ${p.allowance} a day.` : s.autoPost ? `Up to ${p.allowance} a day go out automatically.` : "Automatic posting is off."}</p>
+      <div className="clockface" aria-hidden="true">
+        {open.map(([a, b]) => <span key={a} className="open" style={{ left: `${(a / 24) * 100}%`, width: `${((b - a) / 24) * 100}%` }} />)}
+        {sent.map((c) => <span key={c.id} className="sentat" style={{ left: `${at(c.youtube!.postedAt!)}%` }} />)}
+        {next && today(p.next) && <span className="nextat" style={{ left: `${at(p.next)}%` }} />}
+        <span className="now" style={{ left: `${at(Date.now())}%` }} />
+      </div>
+      <div className="hours" aria-hidden="true">{[0, 6, 12, 18, 24].map((h) => <span key={h}>{String(h % 24).padStart(2, "0")}:00</span>)}</div>
+    </section>
+  );
+}
+
 function Board({ batch: b, state, act, busy }: { batch: Batch; state: State; act: (n: string, p: string, x: unknown) => void; busy: string }) {
   const { settings: s } = state;
   const clips = b.clipIds.flatMap((id) => state.clips.find((c) => c.id === id) ?? []);
-  const views = (c: (typeof clips)[number]) => c.youtube?.result?.views ?? c.youtube?.latest?.views ?? 0;
+  const views = viewsOf;
+  const [all, setAll] = useState(false);
   clips.sort((x, y) => (y.id === b.winnerId ? 1 : 0) - (x.id === b.winnerId ? 1 : 0) || views(y) - views(x));
   const top = Math.max(1, ...clips.map(views));
   const judged = clips.filter((c) => c.youtube?.result).length;
@@ -56,10 +81,10 @@ function Board({ batch: b, state, act, busy }: { batch: Batch; state: State; act
       </div>
       {winner && t && (
         <div className="winner">
-          <img src={`/api/clips/${winner.id}/poster?v=${winner.version}`} alt="" />
+          <img src={poster(winner)} alt="" />
           <div>
             <h3>{winner.title}</h3>
-            <p>Won with {compact(views(winner))} views{winner.youtube?.result?.watched ? ` and ${Math.round(winner.youtube.result.watched)}% watched` : ""}.</p>
+            <p className="won">{compact(views(winner))} views{winner.youtube?.result?.watched ? ` and ${Math.round(winner.youtube.result.watched)}% watched` : ""}.</p>
             {t.message && <p className={t.state === "posted" ? "muted" : "notice"}>{t.message}</p>}
             <div className="group">
               {t.state === "posted" ? <span className="muted">On TikTok</span> : <button className="primary" disabled={t.state === "posting"} onClick={() => act("tiktok", `/api/batches/${b.id}`, { action: "tiktok" })}>{t.state === "posting" ? "Posting to TikTok" : "Post to TikTok"}</button>}
@@ -68,16 +93,20 @@ function Board({ batch: b, state, act, busy }: { batch: Batch; state: State; act
           </div>
         </div>
       )}
-      <ol className="ranks">
-        {clips.map((c) => (
-          <li key={c.id} className={c.id === b.winnerId ? "won" : ""}>
-            <a href={`https://www.youtube.com/shorts/${c.youtube?.videoId}`} target="_blank" rel="noreferrer">{c.title}</a>
-            <span className="track"><span style={{ width: `${(views(c) / top) * 100}%` }} /></span>
-            <b>{compact(views(c))}</b>
-            <span className="muted">{c.youtube?.postedAt ? ago(c.youtube.postedAt) : ""}</span>
-          </li>
-        ))}
-      </ol>
+      <ol className="ranks">{clips.slice(0, all ? undefined : 10).map((c, i) => <Rank key={c.id} clip={c} place={i + 1} share={views(c) / top} won={c.id === b.winnerId} />)}</ol>
+      {clips.length > 10 && <button className="quiet" onClick={() => setAll(!all)}>{all ? "Show the top 10" : `Show all ${clips.length}`}</button>}
     </section>
+  );
+}
+
+function Rank({ clip: c, place, share, won }: { clip: ClipView; place: number; share: number; won: boolean }) {
+  return (
+    <li className={won ? "won" : ""}>
+      <span className="place">{place}</span>
+      <img src={poster(c)} alt="" loading="lazy" />
+      <div><a href={`https://www.youtube.com/shorts/${c.youtube?.videoId}`} target="_blank" rel="noreferrer">{c.title}</a><span className="track"><span style={{ width: `${share * 100}%` }} /></span></div>
+      <b>{compact(viewsOf(c))}</b>
+      <span className="muted">{c.youtube?.postedAt ? ago(c.youtube.postedAt) : ""}</span>
+    </li>
   );
 }

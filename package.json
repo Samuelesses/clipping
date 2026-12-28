@@ -10,7 +10,7 @@
     "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
-    "@fontsource-variable/hanken-grotesk": "^6.0.1",
+    "@fontsource-variable/archivo": "^6.0.1",
     "next": "^15.5.4",
     "openai": "^6.9.0",
     "opentype.js": "^2.0.2",

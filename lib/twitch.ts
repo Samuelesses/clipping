@@ -75,7 +75,7 @@ async function cardsFor(users: User[], liveIds: Set<string>, perUser: number, pe
     title: v.title,
     channel: v.user_name,
     avatar: avatars.get(v.user_id),
-    thumbnail: v.thumbnail_url.replace("%{width}", "320").replace("%{height}", "180") || undefined,
+    thumbnail: v.thumbnail_url.replace("%{width}", "640").replace("%{height}", "360") || undefined,
     duration: parseDuration(v.duration),
     views: v.view_count,
     createdAt: v.created_at,

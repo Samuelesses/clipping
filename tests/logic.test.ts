@@ -8,6 +8,7 @@ import { buildSignals, excitement, peaks } from "../lib/signals";
 import { fitHook, groupWords } from "../lib/subtitles";
 import { cleanWords } from "../lib/transcribe";
 import { parseDuration } from "../lib/twitch";
+import { onlyNew } from "../lib/versions";
 import { DEFAULT_SETTINGS, type Clip } from "../lib/types";
 
 const say = (text: string, start: number, step = 0.3) => text.split(" ").map((t, i) => ({ text: t, start: start + i * step, end: start + i * step + step * 0.9 }));
@@ -131,4 +132,10 @@ test("the winner is judged fairly", () => {
   assert.equal(pickWinner([clip("a", 280, 95), clip("b", 300, 40)], 48)?.id, "a");
   assert.equal(pickWinner([clip("a", 300, null), clip("b", 400, null, 96)], 48)?.id, "a");
   assert.equal(pickWinner([clip("a", 0, null)], 48), null);
+});
+
+test("repeat uploads never share a title or description", () => {
+  const v = (title: string, description: string) => ({ title, description, hashtags: ["#a b", ""] });
+  const out = onlyNew([v("One last spin!", "New"), v("Fresh", "Used."), v("Fresh", "Also new"), v("fresh?", "Third"), v("", "x")], [{ title: "one last spin", description: "used" }]);
+  assert.deepEqual(out, [{ title: "Fresh", description: "Also new", hashtags: ["ab"] }]);
 });

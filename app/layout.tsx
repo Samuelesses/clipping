@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import "@fontsource-variable/hanken-grotesk";
+import "@fontsource-variable/archivo/standard.css";
 import "./globals.css";
 
 export const metadata: Metadata = { title: "Clipping", description: "Turn streams into clips" };

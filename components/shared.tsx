@@ -27,18 +27,36 @@ export const when = (t: number) => {
   return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString("en-GB", { weekday: "short" })} ${time}`;
 };
 
-/** The whole stream at a glance: how exciting each part was, and where the clips came from. */
+export const video = (c: ClipView) => `/api/clips/${c.id}/video?v=${c.version}`;
+export const poster = (c: ClipView) => `/api/clips/${c.id}/poster?v=${c.version}`;
+/** Clips made before summaries existed only have a note meant for the model, so show the description instead. */
+export const about = (c: ClipView) => (/^(Something happens around|Clipped by \d)/.test(c.reason) ? c.description : c.reason);
+export const viewsOf = (c: ClipView) => c.youtube?.result?.views ?? c.youtube?.latest?.views ?? 0;
+/** Every upload of one clip, repeats included. */
+export const uploadsOf = (id: string, clips: ClipView[]) => clips.filter((c) => (c.id === id || c.copyOf === id) && (c.youtube || c.rush));
+
+export function Switch({ on, change, children, note }: { on: boolean; change: (on: boolean) => void; children: React.ReactNode; note?: string }) {
+  return <label className="switch"><span>{children}{note && <small>{note}</small>}</span><input type="checkbox" role="switch" checked={on} onChange={(e) => change(e.target.checked)} /></label>;
+}
+
+/** The whole stream at a glance: how exciting each part was, and where each clip came from. */
 export function Heat({ project, clips, onPick }: { project: Project; clips: ClipView[]; onPick: (id: string) => void }) {
   const heat = project.heat, total = project.source.duration ?? 0;
   if (!heat || !total) return null;
+  const inClip = (i: number) => clips.some((c) => { const t = ((i + 0.5) / heat.length) * total; return c.decision !== "rejected" && t >= c.sourceStart - total / heat.length && t <= c.sourceStart + c.plan.end - c.plan.start + total / heat.length; });
   return (
     <div className="heat">
       <svg viewBox={`0 0 ${heat.length} 40`} preserveAspectRatio="none" role="img" aria-label="Interest across the stream">
-        {heat.map((v, i) => <rect key={i} x={i + 0.12} width={0.76} y={40 - Math.max(1.5, v * 40)} height={Math.max(1.5, v * 40)} />)}
+        {heat.map((v, i) => { const h = Math.max(1.4, v * 40); return <rect key={i} className={inClip(i) ? "used" : ""} x={i + 0.14} width={0.72} y={40 - h} height={h} />; })}
       </svg>
-      {clips.map((c) => (
-        <button key={c.id} className={`pin ${c.decision}`} style={{ left: `${(c.sourceStart / total) * 100}%` }} onClick={() => onPick(c.id)} aria-label={`${c.hook}, at ${clock(c.sourceStart)}`} title={`${clock(c.sourceStart)}  ${c.hook}`} />
-      ))}
+      {clips.map((c) => {
+        const at = (c.sourceStart / total) * 100;
+        return (
+          <button key={c.id} className={`pin ${c.decision}`} style={{ left: `${at}%` }} onClick={() => onPick(c.id)} aria-label={`${c.title}, at ${clock(c.sourceStart)}`}>
+            {c.status === "ready" && <span className={`peek ${at > 80 ? "left" : at < 12 ? "right" : ""}`}><img src={poster(c)} alt="" loading="lazy" /><b>{clock(c.sourceStart)}</b></span>}
+          </button>
+        );
+      })}
       <div className="ends"><span>0:00</span><span>{clock(total)}</span></div>
     </div>
   );

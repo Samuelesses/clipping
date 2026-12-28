@@ -35,7 +35,7 @@ Press *Make more clips* on a stream to carry on down its list. Moments that are 
 
 **Posting.** Approved clips go to YouTube, spread across the day. By default they go through YouTube Studio in a browser window you log in to once. If you can use Google Cloud, connecting its API instead is steadier and adds watch time to the results. It starts at 10 a day, adds 5 each day, and waits if YouTube says you've hit a limit. When every clip in a batch has been up for 48 hours, the one with the most views wins, adjusted for watch time once YouTube has it for all of them.
 
-To upload one clip right now, open it, type how many times and press Upload. Every upload is tracked separately and counts towards a batch. **Test TikTok** in the same place fills in TikTok's upload page and stops before posting.
+To upload one clip right now, open it, type how many times and press Upload. Every upload gets its own title, description and hashtags, so you can see which wording works. Each is tracked separately and counts towards a batch. **Test TikTok** in the same place fills in TikTok's upload page and stops before posting.
 
 **TikTok.** Opens a window you log in to once. It posts only winners, one a day at most. It checks the video is set to Everyone, waits for TikTok's own content check, and hands over to you if anything looks wrong.
 

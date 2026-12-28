@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Icon } from "./icons";
 import { ago, compact, length, type Send, type State } from "./shared";
 
 interface Card { id: string; url: string; title: string; channel: string; avatar?: string; thumbnail?: string; duration: number; views: number; createdAt: string; twitchVideoId: string; twitchUserId: string; live: boolean }
@@ -35,7 +36,7 @@ export function Streams({ state, send, go }: { state: State; send: Send; go: (v:
   }, [query, language]);
   useEffect(() => { const c = new AbortController(); void load(c.signal); return () => c.abort(); }, [load, twitch]);
 
-  const sorted = useMemo(() => [...(cards ?? [])].sort((a, b) => (sort === "views" ? b.views - a.views : +new Date(b.createdAt) - +new Date(a.createdAt))), [cards, sort]);
+  const sorted = useMemo(() => [...(cards ?? [])].sort((a, b) => Number(a.live) - Number(b.live) || (sort === "views" ? b.views - a.views : +new Date(b.createdAt) - +new Date(a.createdAt))), [cards, sort]);
   const used = useMemo(() => new Set(state.projects.map((p) => p.source.twitchVideoId)), [state.projects]);
   const ready = state.connected.openai;
 
@@ -57,7 +58,8 @@ export function Streams({ state, send, go }: { state: State; send: Send; go: (v:
   return (
     <main className="page">
       <form className="finder" onSubmit={submit}>
-        <input value={text} onChange={(e) => { setText(e.target.value); if (!e.target.value) setQuery(""); }} placeholder="Search a streamer, or paste a Twitch or YouTube link" aria-label="Search a streamer or paste a link" />
+        <Icon name="search" />
+        <input value={text} onChange={(e) => { setText(e.target.value); if (!e.target.value) setQuery(""); }} placeholder="Search a streamer, or paste a link" aria-label="Search a streamer, or paste a Twitch or YouTube link" />
         <button className="primary" disabled={isLink && (!ready || starting)}>{isLink ? "Clip this" : "Search"}</button>
       </form>
 
@@ -76,20 +78,23 @@ export function Streams({ state, send, go }: { state: State; send: Send; go: (v:
 
       {error && <p className="notice bad">{error}</p>}
       {connect ? (
-        <div className="empty"><h2>Connect Twitch to see streams here</h2><p>It takes about two minutes and it’s free. You can still paste links without it.</p><button className="primary" onClick={() => go("settings")}>Connect Twitch</button></div>
+        <div className="empty"><h2>See what’s big on Twitch</h2><p>It takes about two minutes and it’s free. You can still paste links without it.</p><button className="primary" onClick={() => go("settings")}>Connect Twitch</button></div>
       ) : cards === null ? (
         <ul className="streams" aria-busy="true">{Array.from({ length: 6 }, (_, i) => <li key={i} className="ghost" />)}</ul>
       ) : !sorted.length && !error ? (
         <div className="empty"><h2>No recent streams</h2><p>{query ? "Check the spelling. Some streamers also don’t save their streams." : "Try another language."}</p></div>
       ) : (
-        <ul className="streams">
+        <ul className={`streams ${query ? "" : "lead"}`}>
           {sorted.map((c) => (
             <li key={c.id}>
               <button className="stream" aria-pressed={picked.has(c.id)} disabled={c.live} onClick={() => toggle(c)}>
-                <span className="thumb">{c.thumbnail && !c.live && <img src={c.thumbnail} alt="" loading="lazy" />}<span className="len">{c.live ? "Live now" : length(c.duration)}</span></span>
-                <span className="who">{c.avatar && <img src={c.avatar} alt="" loading="lazy" />}{c.channel}</span>
-                <span className="name">{c.title}</span>
-                <span className="facts"><b>{compact(c.views)} views</b><span>{c.live ? "Clip it once it ends" : ago(c.createdAt)}</span>{used.has(c.id) && <span>Already clipped</span>}</span>
+                <span className="thumb">
+                  {c.thumbnail && !c.live ? <img src={c.thumbnail} alt="" loading="lazy" /> : <span className="blank">{c.channel}</span>}
+                  <span className="views">{compact(c.views)} views</span>
+                  <span className={c.live ? "len on" : "len"}>{c.live ? "Live now" : length(c.duration)}</span>
+                  <span className="tick"><Icon name="check" /></span>
+                </span>
+                <span className="who">{c.avatar && <img src={c.avatar} alt="" loading="lazy" />}<span><b>{c.channel}</b><span className="name">{c.title}</span><span className="facts">{c.live ? "Clip it once it ends" : ago(c.createdAt)}{used.has(c.id) && <em>Already clipped</em>}</span></span></span>
               </button>
             </li>
           ))}

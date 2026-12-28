@@ -5,6 +5,7 @@ import { clipFile, posterFile, remove, get, getPosting, getSecrets, getSettings,
 import { post } from "./tiktok";
 import type { Batch, Clip, Settings, Stat } from "./types";
 import { publicStats, uploadInWindow } from "./studio";
+import { writeVersions } from "./versions";
 import { stats, upload, UploadError } from "./youtube";
 
 const HOUR = 3_600_000, DAY = 24 * HOUR;
@@ -104,22 +105,30 @@ export async function postNext(mode: "auto" | "now" | "rush" = "auto"): Promise<
   });
 }
 
-/** Queues the same clip to go up several times, straight away. Each upload is tracked on its own. */
+/**
+ * Queues a clip to go up several times, straight away. Every upload gets its own title,
+ * description and hashtags, so each one is a real test of what makes people watch.
+ */
 export async function uploadTimes(id: string, times: number): Promise<void> {
   const secrets = await getSecrets();
   if (!secrets.youtube && !secrets.youtubeWindow) throw new Error("Connect YouTube in Settings first.");
-  const clip = await get("clips", id);
-  if (!clip || clip.status !== "ready" || !existsSync(clipFile(id))) throw new Error("That clip isn't ready to upload.");
-  let left = times;
-  const fresh = await update("clips", id, (c) => { if (!c.youtube && !c.rush) { c.decision = "approved"; c.rush = true; left--; } });
-  if (!fresh) return;
-  for (let i = 0; i < left; i++) {
-    const copy: Clip = { ...fresh, id: newId(), copyOf: clip.copyOf ?? id, decision: "approved", rush: true, createdAt: Date.now() + i };
-    delete copy.youtube;
-    delete copy.tiktokTest;
-    for (const [from, to] of [[clipFile(id), clipFile(copy.id)], [posterFile(id), posterFile(copy.id)]]) await fs.link(from, to).catch(() => fs.copyFile(from, to));
-    await put("clips", copy);
-  }
+  await withLock(`versions/${id}`, async () => {
+    const clip = await get("clips", id);
+    if (!clip || clip.status !== "ready" || !existsSync(clipFile(id))) throw new Error("That clip isn't ready to upload.");
+    const family = (await list("clips")).filter((c) => c.id === id || c.copyOf === id);
+    const first = !clip.youtube && !clip.rush;
+    const copies = first ? times - 1 : times;
+    // Written before anything is queued, so a problem here never leaves half the uploads behind.
+    const versions = copies ? await writeVersions(clip, copies, family.map((c) => ({ title: c.title, description: c.description, views: c.youtube?.latest?.views ?? null }))) : [];
+    if (first) await update("clips", id, (c) => { c.decision = "approved"; c.rush = true; });
+    for (const [i, v] of versions.entries()) {
+      const copy: Clip = { ...clip, ...v, id: newId(), copyOf: id, decision: "approved", rush: true, createdAt: Date.now() + i };
+      delete copy.youtube;
+      delete copy.tiktokTest;
+      for (const [from, to] of [[clipFile(id), clipFile(copy.id)], [posterFile(id), posterFile(copy.id)]]) await fs.link(from, to).catch(() => fs.copyFile(from, to));
+      await put("clips", copy);
+    }
+  });
 }
 
 export async function runRush(): Promise<void> {

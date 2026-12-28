@@ -182,7 +182,7 @@ async function work(id: string) {
         } else {
           const clip: Clip = {
             id: newId(), projectId: id, status: "rendering", decision: settings.autoApprove ? "approved" : "pending", sourceStart: from + edit.plan.start,
-            hook: edit.hook, title: edit.title, description: edit.description, hashtags: edit.hashtags, reason: c.what,
+            hook: edit.hook, title: edit.title, description: edit.description, hashtags: edit.hashtags, reason: edit.summary || c.what,
             scores: edit.scores, score: edit.score, duration: 0, plan: edit.plan, sectionFile: section, version: 1, createdAt: Date.now(),
           };
           await put("clips", clip);
